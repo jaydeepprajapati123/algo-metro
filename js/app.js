@@ -1,5 +1,7 @@
 'use strict';
 {
+/* The AI switch: set to true to bring back the tutor, the AI checks and the AI code translations. */
+const AI = false; document.documentElement.classList.toggle('noai', !AI);
 /* ---------- data ---------- */
 const CATS = [['foundations', 'Foundations', 0], ['patterns', 'Array and string patterns', 0], ['linear', 'Lists, stacks and queues', 0], ['sorting', 'Sorting', 0], ['trees', 'Trees and heaps', 0], ['graphs', 'Graphs', 0], ['dp', 'Backtracking and DP', 0],
   ['basics', 'Core ideas', 1], ['traffic', 'Handling traffic', 1], ['data', 'Data and storage', 1], ['distributed', 'Distributed systems', 1], ['architecture', 'Architecture', 1], ['cases', 'Design interviews', 1], ['lld', 'Low-level design', 1]].map(([id, name, track], i) => ({ id, name, track, cls: 'l' + i % 7, topics: TOPICS.filter(t => t.cat === id) }));
@@ -58,8 +60,8 @@ function drawChat() {
   tlog.innerHTML = chat().map(m => m.r === 'u' ? `<div class="msg u">${esc(m.t)}</div>` : `<div class="msg md">${md(m.t)}${m.e ? `<p class="mut">${esc(m.e)}</p>` : ''}${m.off ? `<div class="bar"><button class="pri" data-copyq>Copy my question</button>${ext('https://claude.ai/new', 'Open Claude')}</div>` : ''}</div>`).join('') || `<p class="mut">Stuck on something? Ask in your own words. ${prob ? 'I can see the problem and the code you wrote.' : ctx ? 'I can see the topic, its code and the simulation step you are on.' : 'Open a topic first and I will know what you are looking at.'} Answers use your own Claude account and can contain mistakes.</p>`;
   $('#tquick').innerHTML = QUICK().map((q, i) => `<button data-q="${i}">${q[0]}</button>`).join(''); tlog.scrollTop = 1e6;
 }
-function openTutor(on = true) { tutor.hidden = !on; document.body.classList.toggle('ask', on); $('#askbtn').setAttribute('aria-expanded', on); if (on) { drawChat(); if (matchMedia('(min-width:760px)').matches) tin.focus(); } else $('#askbtn').focus(); }
-async function send(text, shown) {
+function openTutor(on = true) { if (!AI) return; tutor.hidden = !on; document.body.classList.toggle('ask', on); $('#askbtn').setAttribute('aria-expanded', on); if (on) { drawChat(); if (matchMedia('(min-width:760px)').matches) tin.focus(); } else $('#askbtn').focus(); }
+async function send(text, shown) { if (!AI) return;
   if (!text.trim()) return; if (running) { toast('Wait for the answer, or press Stop.'); return; }
   if (tutor.hidden) openTutor(); const c = chat(), k = key(), topic = ctx; c.push({ r: 'u', t: shown || text, ...(shown ? { full: text } : {}) }); drawChat();
   const box = document.createElement('div'); box.className = 'msg md'; box.innerHTML = '<p class="mut">Thinking…</p>'; tlog.append(box); tlog.scrollTop = 1e6; running = new AbortController; $('#tsend').textContent = 'Stop';
@@ -112,7 +114,7 @@ function topics() {
     const w = find.toLowerCase().split(/\s+/).filter(Boolean); let r = ORDER.filter(t => (ui.ft == null || ui.ft === '' || CAT[t.cat].track === +ui.ft) && (!ui.cat || t.cat === ui.cat) && (!ui.level || t.l === +ui.level) && !(ui.hide && st(t.id).done)); if (w.length) { const sc = t => { const h = t.t.toLowerCase(), b = (t._x ??= [t.s, t.id, ...t.c, ...(t.th || []).flat(), ...t.x.flat(), ...t.q.map(q => q[0]), ...(t.u || [])].join(' ').toLowerCase()); return w.every(x => h.includes(x)) ? 2 : w.every(x => h.includes(x) || b.includes(x)) ? 1 : 0; }; r = r.map(t => [t, sc(t)]).filter(x => x[1]).sort((x, y) => y[1] - x[1]).map(x => x[0]); }
     const g = { order: t => CAT[t.cat].name, easy: t => LEVEL[t.l], hard: t => LEVEL[t.l], hot: t => HOT[t.h], az: () => '' }[ui.sort]; if (ui.sort === 'easy') r.sort((a, b) => a.l - b.l); if (ui.sort === 'hard') r.sort((a, b) => b.l - a.l); if (ui.sort === 'hot') r.sort((a, b) => b.h - a.h || a.l - b.l); if (ui.sort === 'az') r.sort((a, b) => a.t.localeCompare(b.t));
     const m = new Map; r.forEach(t => { const k = w.length && ui.sort === 'order' ? 'Best matches' : g(t); m.has(k) ? m.get(k).push(t) : m.set(k, [t]); });
-    $('#res').innerHTML = r.length ? [...m].map(([k, v]) => `<h2 class="grp ${ui.sort === 'order' && !w.length ? CAT[v[0].cat].cls : ''}">${k || 'A to Z'}<span class="sm mut">${v.length}</span></h2><ul class="list">${v.map(topicRow).join('')}</ul>`).join('') : `<div class="empty"><h2>No topic matches</h2><p>Try fewer words or clear a filter, or ask the AI tutor about it.</p><button id="reset">Clear filters</button></div>`;
+    $('#res').innerHTML = r.length ? [...m].map(([k, v]) => `<h2 class="grp ${ui.sort === 'order' && !w.length ? CAT[v[0].cat].cls : ''}">${k || 'A to Z'}<span class="sm mut">${v.length}</span></h2><ul class="list">${v.map(topicRow).join('')}</ul>`).join('') : `<div class="empty"><h2>No topic matches</h2><p>Try fewer words or clear a filter${AI ? ', or ask the AI tutor about it' : ''}.</p><button id="reset">Clear filters</button></div>`;
     $('#reset') && ($('#reset').onclick = () => { find = ''; Object.assign(ui, { ft: '', cat: '', level: '', hide: false }); saveUi(); topics(); });
   };
   $('#find').oninput = e => { find = e.target.value; draw(); }; const b = (i, k) => $('#' + i).onchange = e => { ui[k] = e.target.type === 'checkbox' ? e.target.checked : e.target.value; if (k === 'ft' && ui.cat && ui.ft !== '' && CAT[ui.cat].track !== +ui.ft) { ui.cat = ''; $('#f-cat').value = ''; } saveUi(); draw(); }; b('f-track', 'ft'); b('f-cat', 'cat'); b('f-level', 'level'); b('f-sort', 'sort'); b('f-hide', 'hide'); draw();
