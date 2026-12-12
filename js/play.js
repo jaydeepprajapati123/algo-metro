@@ -1,0 +1,162 @@
+'use strict';
+/* ---------- text helpers ---------- */
+const hl = c => esc(c).replace(/(&quot;.*?&quot;|&#39;.*?&#39;)|((?:#|--).*)$|\b(def|return|for|while|if|elif|else|in|not|and|or|import|from|class|None|True|False|break|continue|with|raise|lambda|nonlocal|UPDATE|SET|WHERE|AND|OR|SELECT|INSERT|INTO|VALUES)\b/gm, (m, s, k, w) => /^&#39;$|^&#$/.test(m) ? m : s ? `<span class="s">${s}</span>` : k ? `<span class="c">${k}</span>` : `<span class="k">${w}</span>`);
+function md(src) {
+  const inl = s => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/(^|[\s(])\*([^*\s][^*]*)\*/g, '$1<i>$2</i>'); let out = '', list = '', para = [];
+  const flush = () => { if (para.length) out += `<p>${para.map(inl).join('<br>')}</p>`; para = []; if (list) out += `</${list}>`; list = ''; };
+  String(src).split(/(```[\s\S]*?(?:```|$))/).forEach(b => {
+    if (b.startsWith('```')) { flush(); out += `<pre class="code">${hl(b.replace(/^```[^\n]*\n?/, '').replace(/\n?```$/, ''))}</pre>`; return; }
+    b.split('\n').forEach(l => { let m; if (m = l.match(/^\s*(?:[-*•]|(\d+)[.)])\s+(.*)/)) { const k = m[1] ? 'ol' : 'ul'; if (para.length || (list && list !== k)) flush(); if (!list) { list = k; out += k === 'ol' && m[1] !== '1' ? `<ol start="${m[1]}">` : `<${k}>`; } out += `<li>${inl(m[2])}</li>`; } else if (m = l.match(/^#{1,5}\s+(.*)/)) { flush(); out += `<h3>${inl(m[1])}</h3>`; } else if (!l.trim()) { if (para.length) flush(); } else { if (list) flush(); para.push(l); } });
+  }); flush(); return out;
+}
+/* ---------- lazy files ---------- */
+const jsFile = (() => { const m = {}; return src => m[src] ??= new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => { delete m[src]; s.remove(); no(new Error('load')); }; document.head.append(s); }); })();
+const needProbs = () => window.PROB ? Promise.resolve(window.PROB) : jsFile('js/problems.js').then(() => window.PROB);
+
+/* ---------- the Python runner: in a worker, so an endless loop never freezes the page ---------- */
+const Py = (() => {
+  let wk = null, n = 0, dead = false; const wait = new Map, drop = () => { wk?.terminate(); wk = null; };
+  const here = async (fn, args) => { await jsFile('js/py.js'); await new Promise(r => setTimeout(r, 30)); return PY[fn](...args); };
+  const start = () => { try { wk = new Worker('js/py.js'); } catch { dead = true; return; } wk.onmessage = e => { const w = wait.get(e.data.id); wait.delete(e.data.id); w?.ok(e.data.r); }; wk.onerror = e => { e.preventDefault?.(); dead = true; drop(); const a = [...wait.values()]; wait.clear(); a.forEach(w => here(w.fn, w.args).then(w.ok, w.no)); }; };
+  return { run(fn, args, ms = 12000) {
+    if (!dead && !wk) start(); if (dead) return here(fn, args); const id = ++n;
+    return new Promise((ok, no) => { const tm = setTimeout(() => { if (!wait.has(id)) return; drop(); const a = [...wait.entries()]; wait.clear(); a.forEach(([k, w]) => k === id ? w.ok({ error: { type: 'Stopped', msg: 'The code ran for too long. Look for a loop that never ends.' }, tests: [], out: '' }) : w.ok({ error: { type: 'Stopped', msg: 'Stopped. Run it again.' }, tests: [], out: '' })); }, ms); const end = f => v => { clearTimeout(tm); f(v); }; wait.set(id, { ok: end(ok), no: end(no), fn, args }); wk.postMessage({ id, fn, args }); });
+  } };
+})();
+
+/* ---------- small drawings ---------- */
+/* a tree from its level order list, the same order the problems use */
+function treeSvg(a, on = []) {
+  if (!a || !a.length || a[0] == null) return ''; const root = { v: a[0] }, q = [root]; let k = 1;
+  while (q.length && k < a.length) { const n = q.shift(); ['l', 'r'].forEach(s => { if (k < a.length) { const v = a[k++]; if (v != null) q.push(n[s] = { v }); } }); }
+  let x = 0, deep = 0; const ns = [], walk = (n, d) => { if (!n) return; walk(n.l, d + 1); n.x = x++; n.y = d; deep = Math.max(deep, d); ns.push(n); walk(n.r, d + 1); }; walk(root, 0);
+  const one = v => ns.filter(n => String(n.v) === v).length === 1, G = 42, W = x * G + 8, H = (deep + 1) * 50 + 2, X = n => n.x * G + 25, Y = n => n.y * 50 + 22;
+  return `<svg class="tree" viewBox="0 0 ${W} ${H}" style="width:${W}px" role="img" aria-label="Tree drawing">${ns.map(n => [n.l, n.r].filter(Boolean).map(c => `<path d="M${X(n)} ${Y(n)}L${X(c)} ${Y(c)}"/>`).join('')).join('')}${ns.map(n => `<g${on.includes(String(n.v)) && one(String(n.v)) ? ' class="on"' : ''}><circle cx="${X(n)}" cy="${Y(n)}" r="18"/><text x="${X(n)}" y="${Y(n)}">${esc(n.v)}</text></g>`).join('')}</svg>`;
+}
+/* one readable example: what goes in, what comes out */
+const example = d => d.k ? `<dl class="io"><dt>Calls</dt><dd><code>${esc(d.i)}</code></dd></dl>` : `<dl class="io"><dt>Input</dt><dd><code>${esc(d.i)}</code>${d.t ? treeSvg(d.t) : ''}</dd><dt>${esc(d.l || 'Result')}</dt><dd><code>${esc(d.o)}</code>${d.u ? treeSvg(d.u) : ''}</dd></dl>`;
+
+/* ---------- turning a recorded run into small, explained steps ---------- */
+function storyOf(code, tr) {
+  const L = code.split('\n'), F = tr.frames, out = [], same = (a, b) => JSON.stringify(a) === JSON.stringify(b), low = {}; F.forEach(f => low[f.fn] = Math.min(low[f.fn] ?? 99, f.d));
+  const short = s => { const x = short0(s); return x.length > 70 ? '' : x; }, short0 = s => s.t === 'v' ? s.s : s.t === 'n' ? s.a.join(' → ') || 'empty' : s.t === 'l' && s.a.length <= 8 && !s.more ? ({ set: '{', tuple: '(' }[s.k] || '[') + s.a.join(', ') + ({ set: '}', tuple: ')' }[s.k] || ']') : '';
+  const goals = n => (/^for\s+(.+?)\s+in\s/.exec((L[n - 1] || '').trim())?.[1] || '').match(/[A-Za-z_]\w*/g) || [], flat = vs => vs.flatMap(([n, s]) => n === 'self' && s.t === 'o' ? s.a.map(([k, v]) => ['self.' + k, v]) : [[n, s]]);
+  F.forEach((f, i) => {
+    const nx = F[i + 1], txt = (L[f.line - 1] || '').trim(), near = nx && nx.d === f.d && nx.fn === f.fn; if (f.k === 'line' && near && nx.k === 'ret' && nx.line === f.line) return;
+    const old = new Map(flat(f.vars)), tg = near && nx.k === 'for' ? goals(nx.line) : [], vars = f.k === 'line' && near ? flat(nx.vars).filter(([n]) => !tg.includes(n) || old.has(n)).map(([n, s]) => tg.includes(n) ? [n, old.get(n)] : [n, s]) : flat(f.vars), ch = []; let cap = '', m;
+    if (f.k === 'line' && near) vars.forEach(([n, s]) => { if (!old.has(n) || !same(old.get(n), s)) ch.push([n, s]); });
+    if (f.k === 'ret') { const p = out.at(-1); if (p && p.fn === f.fn) { const o = new Map(p.vars); vars.forEach(([n, s]) => { if (!o.has(n) || !same(o.get(n), s)) ch.push([n, s]); }); } cap = f.ret == null || f.ret === 'None' ? (/^return None\b/.test(txt) ? `${f.fn} gives back None.` : /^return\b/.test(txt) ? `${f.fn} stops here.` : `${f.fn} is finished.`) : `${f.fn} gives back ${f.ret}.`; }
+    else if (f.k === 'for') { const t = goals(f.line), v = new Map(vars), a = t.filter(n => v.has(n)).map(n => [n, v.get(n)]); a.forEach(x => ch.push(x)); cap = 'Next round of the loop' + (a.length ? ': ' + a.map(([n, s]) => `${n} is ${short(s) || 'set'}`).join(', ') : '') + '.'; }
+    else if (m = /^(if|elif|while)\s+(.*?):(.*)$/.exec(txt)) { let b = f.line; while (b < L.length && !L[b].trim()) b++; const yes = near && !m[3].trim() ? nx.line === b + 1 || (/^(for|def|nonlocal|global|try|with|class|#|pass)\b|^#/.test((L[b] || '').trim()) ? null : false) : null; cap = `Is “${m[2]}” true?` + (yes == null ? '' : yes ? ' Yes, go inside.' : ' No, skip it.'); }
+    if (!cap && nx && nx.d > f.d) { const a = flat(nx.vars).filter(([n]) => !n.startsWith('self.')).slice(0, 4).map(([n, s]) => `${n} = ${short(s) || '…'}`); cap = `Call ${nx.fn}${a.length ? ' with ' + a.join(', ') : ''}.`; }
+    if (!cap && ch.length) cap = ch.slice(0, 3).map(([n, s]) => old.has(n) && s.t !== 'v' ? `${n} changes${short(s) ? ' to ' + short(s) : ''}` : `${n} becomes ${short(s) || 'ready'}`).join(', ') + '.';
+    if (!cap) cap = /^(break|continue)\b/.test(txt) ? (txt[0] === 'b' ? 'Leave the loop.' : 'Go to the next round.') : `Run: ${txt}`;
+    out.push({ line: f.line, fn: f.fn, deep: f.d - low[f.fn], vars, ch: new Set(ch.map(x => x[0])), cap: cap[0] === cap[0].toLowerCase() && /^[a-z]/.test(cap) && f.k !== 'ret' && !ch.length ? cap[0].toUpperCase() + cap.slice(1) : cap });
+  }); return out;
+}
+const rx = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+function varsHtml(st, code) {
+  const num = new Map(st.vars.filter(([, s]) => s.t === 'v' && /^-?\d+$/.test(s.s)).map(([n, s]) => [n, +s.s])), small = [], big = [];
+  /* which number variables are used as a position in this list: found in the code itself */
+  const at = (n, len) => { const r = {}; for (const m of code.matchAll(new RegExp('(?<![\\w.])' + rx(n) + '\\[([A-Za-z_]\\w*)', 'g'))) { const v = num.get(m[1]); if (v != null && v >= 0 && v < len) (r[v] ??= new Set).add(m[1]); } const e = new RegExp('for ([A-Za-z_]\\w*),.* in enumerate\\(' + rx(n) + '\\)').exec(code)?.[1], v = num.get(e); if (v != null && v >= 0 && v < len) (r[v] ??= new Set).add(e); return r; };
+  const cells = (a, idx, more, k) => a.length ? `<span class="cells">${a.map((x, i) => `<span class="cell${idx[i] ? ' at' : ''}"><b>${esc(x)}</b>${k === 'set' ? '' : `<small>${idx[i] ? [...idx[i]].map(esc).join(' ') : i}</small>`}</span>`).join('')}${more ? `<span class="mut">and ${more} more</span>` : ''}</span>` : '<span class="mut">empty</span>';
+  st.vars.forEach(([n, s]) => {
+    const c = st.ch.has(n) ? ' ch' : '', row = h => big.push(`<div class="vr${c}"><dt>${esc(n)}</dt><dd>${h}</dd></div>`);
+    if (s.t === 'v') { const q = /^"(.*)"$/.exec(s.s), idx = q && q[1].length > 1 && q[1].length <= 24 && !q[1].includes('\\') ? at(n, q[1].length) : null; if (idx && Object.keys(idx).length) return row(cells([...q[1]], idx, 0)); small.push(`<span class="vs${c}">${esc(n)} <b>${esc(s.s)}</b></span>`); }
+    else if (s.t === 'n') row(s.a.length ? `<span class="chain">${s.a.map(x => `<b>${esc(x)}</b>`).join('<i>→</i>')}</span>` : '<span class="mut">empty list</span>');
+    else if (s.t === 'g') { const m = new RegExp(rx(n) + '\\[([A-Za-z_]\\w*)\\]\\[([A-Za-z_]\\w*)\\]').exec(code), r = m && num.get(m[1]), k = m && num.get(m[2]); row(`<span class="gridv"><table><tbody>${s.a.map((w, i) => `<tr>${(Array.isArray(w) ? w : [w]).map((x, j) => `<td${i === r && j === k ? ' class="at"' : ''}>${esc(x)}</td>`).join('')}</tr>`).join('')}</tbody></table></span>`); }
+    else if (s.t === 'l') row(cells(s.a, s.k === 'set' ? {} : at(n, s.a.length), s.more, s.k));
+    else if (s.t === 'd') row(s.a.length ? `<span class="cells">${s.a.map(([k, v]) => `<span class="kv"><b>${esc(k)}</b><i>→</i>${esc(v)}</span>`).join('')}${s.more ? `<span class="mut">and ${s.more} more</span>` : ''}</span>` : '<span class="mut">empty</span>');
+    else if (s.t === 'o') row(`<span class="cells">${s.a.map(([k, v]) => `<span class="kv"><b>${esc(k)}</b><i>is</i>${esc(v.t === 'v' ? v.s : v.t === 'o' ? v.n : v.a?.length ? v.a.map(x => [].concat(x).join(': ')).join(', ') : 'empty')}</span>`).join('') || esc(s.n)}</span>`);
+  });
+  return `${small.length ? `<div class="vsm">${small.join('')}</div>` : ''}${big.length ? `<dl class="vars">${big.join('')}</dl>` : ''}` || '<p class="mut">No variables yet.</p>';
+}
+
+/* ---------- voice: Claude's reader on claude.ai, the browser's own one elsewhere ---------- */
+const Voice = (() => {
+  let api; const clean = t => t.replace(/`/g, '').replace(/O\(([^)]*)\)/g, 'O of $1').replace(/_/g, ' ').replace(/\^/g, ' to the power ').slice(0, 1900);
+  const syn = () => window.speechSynthesis && window.SpeechSynthesisUtterance ? { speak: (t, o) => new Promise((ok, no) => { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(t); u.lang = 'en-US'; u.rate = o.rate; u.onend = () => ok(); u.onerror = e => no({ code: e.error }); speechSynthesis.speak(u); }), stop: () => speechSynthesis.cancel() } : null;
+  return {
+    ready: () => api ??= (window.claude?.use ? window.claude.use('tts').catch(() => null) : Promise.resolve(null)).then(t => t || syn()),
+    async say(t, rate) { const a = await this.ready(); if (!a) throw { code: 'none' }; return a.speak(clean(t), { rate: Math.max(.7, Math.min(1.5, rate)), language: 'en' }); },
+    async stop() { if (!api) return; try { (await api)?.stop?.(); } catch { } }
+  };
+})();
+
+/* ---------- the popup player ---------- */
+/* YouTube refuses to play inside a claude.ai page, because the page may not embed other sites. Anywhere else it plays in the popup. */
+const canEmbed = () => /^https?:$/.test(location.protocol) && !window.claude && window.top === window.self;
+const Popup = (() => {
+  let dlg, scenes = [], i = 0, playing = false, tm = 0, tok = 0, speed = 1, voice = false, simUi = null, info = {}, box, codeFor = '', back = null; const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches, q = s => dlg.querySelector(s), qc = s => dlg.querySelector(':scope>.simctl ' + s);
+  const read = t => 1100 + t.split(/\s+/).length * 290;
+  function build() {
+    dlg = document.createElement('dialog'); dlg.id = 'vid'; dlg.setAttribute('aria-labelledby', 'vtitle');
+    dlg.innerHTML = `<div class="vh"><h2 id="vtitle"></h2><button data-v="close">Close</button></div><div class="vt" id="vtabs" role="group" aria-label="Kind of video"></div><div class="vt" id="vch" role="group" aria-label="Parts of this video"></div><div class="vstage" tabindex="0" aria-label="Video"></div><p class="vcap" aria-live="off"></p><div class="simctl"><button data-v="prev" aria-label="Previous step"><svg viewBox="0 0 16 16"><path d="M12 2 4 8l8 6z"/></svg></button><button data-v="play" class="play" autofocus></button><button data-v="next" aria-label="Next step"><svg viewBox="0 0 16 16"><path d="m4 2 8 6-8 6z"/></svg></button><input type="range" min="0" value="0" aria-label="Position in the video"><span class="stepn"></span><button data-v="voice" class="vo" hidden>Voice</button><select aria-label="Speed"><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="1.5">1.5×</option><option value="2.5">2.5×</option></select></div>`;
+    document.body.append(dlg); box = q('.vstage');
+    dlg.onclick = e => {
+      if (e.target === dlg) { const r = dlg.getBoundingClientRect(); if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) close(); return; } const b = e.target.closest('button,a'); if (!b) return; const d = b.dataset;
+      if (b.hash) return close(1); if (d.tab) return tab(d.tab); if (d.ch) { go(+d.ch); return; } if (d.v === 'close') close(); else if (d.v === 'play') { if (!playing && i >= scenes.length - 1) i = 0; playing = !playing; show(); } else if (d.v === 'prev' || d.v === 'next') move(d.v === 'next' ? 1 : -1);
+      else if (d.v === 'again') { i = 0; playing = true; show(); qc('.play').focus(); } else if (d.v === 'voice') { voice = !voice; info.onVoice?.(voice); b.setAttribute('aria-pressed', voice); if (!voice) Voice.stop(); if (playing) show(); else if (voice) { playing = true; show(); } }
+    };
+    qc('input').oninput = e => go(+e.target.value, true); qc('select').onchange = e => { speed = +e.target.value; if (playing) show(); };
+    dlg.onkeydown = e => { if (/INPUT|SELECT/.test(e.target.tagName) || e.target.closest('.sim') || !scenes.length) return; if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); move(e.key === 'ArrowRight' ? 1 : -1); } };
+    dlg.onclose = () => { if (dlg.open) return; tidy(); if (back?.isConnected) back.focus({ preventScroll: true }); back = null; };
+    document.addEventListener('visibilitychange', () => { if (document.hidden && playing) { playing = false; halt(); btn(); } });
+    document.addEventListener('securitypolicyviolation', e => { if (dlg.open && /youtube/.test(e.blockedURI)) { info.blocked = true; tab('walk'); } });
+  }
+  const tidy = () => { halt(); simUi?.stop(); simUi = null; box.replaceChildren(); scenes = []; codeFor = ''; };
+  const halt = () => { clearTimeout(tm); tok++; playing = false; Voice.stop(); };
+  const close = nav => { if (nav) back = null; dlg?.open && dlg.close(); };
+  const btn = () => { const b = qc('.play'); b.textContent = playing ? 'Pause' : i >= scenes.length - 1 && scenes.length > 1 ? 'Replay' : 'Play'; };
+  const go = (n, stop) => { if (stop) playing = false; i = Math.max(0, Math.min(scenes.length - 1, n)); show(); };
+  const move = d => { if (scenes[i]?.sim && simUi) { playing = false; clearTimeout(tm); if (simUi.step(d)) return btn(); } go(i + d, true); };
+  function show() {
+    const s = scenes[i]; if (!s) return; clearTimeout(tm); const my = ++tok; if (simUi && !s.sim) { simUi.stop(); simUi = null; } if (!s.code) codeFor = '';
+    if (s.code) drawCode(s); else if (s.sim) { if (!simUi) { box.innerHTML = '<div class="vsim"></div>'; simUi = mountSim(box.firstChild, s.sim, { onEnd: () => { if (playing && scenes[i]?.sim) tm = setTimeout(() => { i++; show(); }, 1600); } }); } simUi.speed(speed); if (playing) simUi.play(); else simUi.pause(); } else { box.innerHTML = s.html; box.scrollTop = 0; box.querySelector('.now')?.scrollIntoView({ block: 'nearest' }); }
+    const c = q('.vcap'); c.textContent = s.cap || ''; c.hidden = !s.cap; qc('input').value = i; qc('.stepn').textContent = `${i + 1} / ${scenes.length}`; dlg.querySelectorAll('[data-ch]').forEach(b => { const n = +b.dataset.ch, e = +b.dataset.end; b.setAttribute('aria-pressed', i >= n && i < e); }); btn();
+    if (!playing || s.sim) { if (!playing || !s.say) Voice.stop(); return; } const end = i >= scenes.length - 1, next = () => { if (my !== tok || !playing) return; if (end) { playing = false; btn(); } else { i++; show(); } }, plain = () => { if (my === tok) tm = setTimeout(next, s.ms / speed); };
+    if (voice && s.say) Voice.say(s.say, speed).then(() => { if (my === tok) tm = setTimeout(next, 350); }, e => { if (my !== tok) return; if (['not_granted', 'none', 'not-allowed'].includes(e?.code)) { voice = false; qc('.vo').hidden = true; } plain(); }); else { if (voice) Voice.stop(); plain(); }
+  }
+  function drawCode(s) {
+    if (codeFor !== info.key) { codeFor = info.key; box.innerHTML = `<div class="vcode"><pre class="code" tabindex="0">${hl(s.code).split('\n').map((l, k) => `<span class="cl"><i>${k + 1}</i>${l || ' '}</span>`).join('')}</pre><div class="vv"></div></div>`; box.scrollTop = 0; }
+    const pre = box.querySelector('pre'), ls = pre.children; pre.querySelector('.on')?.classList.remove('on'); const l = ls[s.step.line - 1]; if (l) { l.classList.add('on'); const t = l.offsetTop; if (t < pre.scrollTop + 30 || t > pre.scrollTop + pre.clientHeight - 60) pre.scrollTop = t - pre.clientHeight / 2.5; }
+    const v = box.querySelector('.vv'), tr = s.tree ? treeSvg(s.tree, s.step.vars.filter(([, x]) => x.t === 'v' && x.s.startsWith('node ')).map(([, x]) => x.s.slice(5))) : '';
+    v.innerHTML = `<p class="vin">Inside <code>${esc(s.step.fn)}</code>${s.step.deep > 0 ? `, ${s.step.deep} call${s.step.deep > 1 ? 's' : ''} deep` : ''}</p>${tr}${varsHtml(s.step, s.code)}`;
+  }
+  function parts() { const c = []; scenes.forEach((s, n) => { if (c.at(-1)?.[0] !== s.part) c.push([s.part, n]); }); q('#vch').innerHTML = c.map(([p, n], k) => `<button data-ch="${n}" data-end="${c[k + 1]?.[1] ?? scenes.length}">${p}</button>`).join(''); qc('input').max = scenes.length - 1; }
+  function tab(k) {
+    halt(); simUi?.stop(); simUi = null; codeFor = ''; const y = k === 'yt' && !info.blocked; dlg.classList.toggle('yt', y); q('#vtabs').hidden = !info.yt || !canEmbed() || info.blocked; q('#vtabs').innerHTML = [['yt', 'YouTube video'], ['walk', info.walk]].map(([a, n]) => `<button data-tab="${a}" aria-pressed="${a === (y ? 'yt' : 'walk')}">${n}</button>`).join('');
+    if (y) { box.innerHTML = `<iframe src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(info.yt)}?rel=0&autoplay=1" title="${esc(info.ytTitle || info.title)}" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" referrerpolicy="strict-origin-when-cross-origin"></iframe>`; return; }
+    if (!scenes.length) return make(); i = 0; playing = !still(); show();
+  }
+  async function make() {
+    const my = ++tok; scenes = []; box.innerHTML = '<p class="mut">Preparing the video…</p>'; q('.vcap').hidden = true; q('#vch').innerHTML = ''; qc('.stepn').textContent = ''; btn();
+    let r; try { r = await info.make(); } catch { if (my === tok) box.innerHTML = '<p>The video could not load. Check your connection, then close this and open it again.</p>'; return; } if (my !== tok || !dlg.open) return;
+    scenes = r; i = 0; playing = !still(); parts(); show();
+  }
+  return {
+    open(o) { if (!dlg) build(); tidy(); back = document.activeElement; info = o; voice = !!o.voice; q('#vtitle').textContent = o.title; const vb = qc('.vo'); vb.setAttribute('aria-pressed', voice); vb.hidden = true; Voice.ready().then(a => vb.hidden = !a); dlg.open || dlg.showModal(); tab(o.first === 'yt' && canEmbed() ? 'yt' : 'walk'); qc('.play').focus({ preventScroll: true }); if (dlg.classList.contains('yt')) q('[data-v=close]').focus(); },
+    close: () => close(1), get isOpen() { return !!dlg?.open; }, read, get state() { return { i, n: scenes.length, playing, part: scenes[i]?.part, cap: scenes[i]?.cap }; }
+  };
+})();
+const stepList = (a, n, cls = '') => `<ol class="steps ${cls}">${a.slice(0, n + 1).map((x, k) => `<li class="${k === n ? 'now' : ''}"><div>${k === n ? md(x) : `<div class="past">${md(x)}</div>`}</div></li>`).join('')}</ol>`;
+
+/* the solution of one coding problem as a video: problem, idea, the code running, cost */
+async function walkScenes(slug, title, cls) {
+  const p = (await needProbs())[slug], d = p.d[0], r = [], t = (part, html, say, ms) => r.push({ part, html, say, ms: ms || Popup.read(say) });
+  t('Problem', `<div class="vtext big">${md(p.s)}</div>`, p.s); t('Problem', `<div class="vtext"><h3>For example</h3>${example(d)}</div>`, 'Look at this example.', 5500);
+  p.e.forEach((x, n) => t('Idea', `<div class="vtext">${stepList(p.e, n, cls)}</div>`, x));
+  let tr = null; try { tr = await Py.run('trace', [p.c, p.t[0][0], p.x || '']); } catch { }
+  const st = tr && !tr.error && tr.frames?.length ? storyOf(p.c, tr) : []; const ms = Math.max(380, Math.min(1700, 60000 / st.length));
+  st.forEach((s, n) => r.push({ part: 'Code', code: p.c, step: s, tree: d.t, cap: s.cap, say: n ? '' : 'Now watch the code run on this example.', ms: n ? ms : 2200 })); if (!st.length) t('Code', `<pre class="code" tabindex="0">${hl(p.c)}</pre>`, 'This is the code.', 9000);
+  const more = tr?.more ? `<p class="mut">The full run has ${tr.total} steps. The video shows the first part, the rest repeats the same idea.</p>` : '';
+  t('Cost', `<div class="vtext"><h3>${d.k ? 'Every call gave the right answer' : 'The answer'}</h3>${d.k ? '' : `<p class="bigcode"><code>${esc(d.o)}</code></p>`}${more}<h3>What it costs</h3>${md(p.o)}<div class="bar"><a class="btn pri" href="#p-${slug}">Try it yourself</a><button data-v="again">Watch again</button></div></div>`, 'What it costs. ' + p.o); return r;
+}
+/* a topic as a short lesson: what it is, the ideas, the simulation, common mistakes */
+function lessonScenes(t, cls) {
+  const r = [], add = (part, html, say) => r.push({ part, html, say, ms: Popup.read(say) });
+  add('What it is', `<div class="vtext big"><p>${esc(t.s)}</p></div>`, t.s); add('What it is', `<div class="vtext big"><p class="ana">${esc(t.a)}</p></div>`, t.a);
+  t.c.forEach((x, n) => add('Key ideas', `<div class="vtext">${stepList(t.c, n, cls)}</div>`, x)); r.push({ part: 'See it move', sim: t.sim, ms: 0 });
+  t.w.forEach((x, n) => add('Mistakes', `<div class="vtext"><h3>Be careful</h3>${stepList(t.w, n, cls)}</div>`, x));
+  add('Mistakes', `<div class="vtext big"><p>That is ${esc(t.t)}. Now check yourself.</p><div class="bar"><a class="btn pri" href="#${t.id}">Open the topic</a><button data-v="again">Watch again</button></div></div>`, 'That is it. Now check yourself.'); return Promise.resolve(r);
+}
