@@ -3,7 +3,8 @@
 A study app for data structures, algorithms and system design, drawn as a metro map.
 
 - 170 topics with animated simulations, rules, code and interview questions
-- 257 coding problems with a Python editor and tests that run in the browser
+- 257 coding problems with a JavaScript and Python editor and tests that run in the browser
+- All code in JavaScript, Python, Java and C++
 - Solution videos and step-by-step walkthroughs in a popup
 - A random problem every day, flashcards and an interview guide
 

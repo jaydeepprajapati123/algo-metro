@@ -1,28 +1,51 @@
 'use strict';
 /* ---------- text helpers ---------- */
-const hl = c => esc(c).replace(/(&quot;.*?&quot;|&#39;.*?&#39;)|((?:#|--).*)$|\b(def|return|for|while|if|elif|else|in|not|and|or|import|from|class|None|True|False|break|continue|with|raise|lambda|nonlocal|UPDATE|SET|WHERE|AND|OR|SELECT|INSERT|INTO|VALUES)\b/gm, (m, s, k, w) => /^&#39;$|^&#$/.test(m) ? m : s ? `<span class="s">${s}</span>` : k ? `<span class="c">${k}</span>` : `<span class="k">${w}</span>`);
+/* the languages of the code samples. JavaScript comes first and is the default, JavaScript and Python can also run here */
+const LANGS = { js: 'JavaScript', py: 'Python', java: 'Java', cpp: 'C++' };
+const WORDS = {
+  js: 'async await break case catch class const continue default delete do else export extends false finally for from function if import in instanceof let new null of return static super switch this throw true try typeof undefined while',
+  java: 'boolean break byte case catch char class continue default do double else enum extends false final finally float for if implements import instanceof int interface long new null package private protected public record return short static super switch synchronized this throw throws true try var void while',
+  cpp: 'auto bool break case catch char class const constexpr continue default delete do double else enum explicit false float for if include int long namespace new nullptr operator override private protected public return short signed size_t sizeof static struct switch template this throw true try typename unsigned using virtual void while'
+};
+const CLIKE = Object.fromEntries(Object.entries(WORDS).map(([k, w]) => [k, new RegExp('(&quot;(?:\\\\.|.)*?&quot;|&#39;(?:\\\\.|.)*?&#39;|`[^`]*`)|(\\/\\/.*$|\\/\\*[\\s\\S]*?\\*\\/)|\\b(' + w.replace(/ /g, '|') + ')\\b', 'gm')]));
+const hl = (c, lang = 'py') => CLIKE[lang] ? esc(c).replace(CLIKE[lang], (m, s, k, w) => s ? `<span class="s">${s}</span>` : k ? `<span class="c">${k}</span>` : `<span class="k">${w}</span>`) : esc(c).replace(/(&quot;.*?&quot;|&#39;.*?&#39;)|((?:#|--).*)$|\b(def|return|for|while|if|elif|else|in|not|and|or|import|from|class|None|True|False|break|continue|with|raise|lambda|nonlocal|UPDATE|SET|WHERE|AND|OR|SELECT|INSERT|INTO|VALUES)\b/gm, (m, s, k, w) => /^&#39;$|^&#$/.test(m) ? m : s ? `<span class="s">${s}</span>` : k ? `<span class="c">${k}</span>` : `<span class="k">${w}</span>`);
 function md(src) {
   const inl = s => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/(^|[\s(])\*([^*\s][^*]*)\*/g, '$1<i>$2</i>'); let out = '', list = '', para = [];
   const flush = () => { if (para.length) out += `<p>${para.map(inl).join('<br>')}</p>`; para = []; if (list) out += `</${list}>`; list = ''; };
   String(src).split(/(```[\s\S]*?(?:```|$))/).forEach(b => {
-    if (b.startsWith('```')) { flush(); out += `<pre class="code">${hl(b.replace(/^```[^\n]*\n?/, '').replace(/\n?```$/, ''))}</pre>`; return; }
+    if (b.startsWith('```')) { flush(); const f = /^```\s*([\w+]*)/.exec(b)[1].toLowerCase(); out += `<pre class="code">${hl(b.replace(/^```[^\n]*\n?/, '').replace(/\n?```$/, ''), { javascript: 'js', typescript: 'js', 'c++': 'cpp' }[f] || f)}</pre>`; return; }
     b.split('\n').forEach(l => { let m; if (m = l.match(/^\s*(?:[-*•]|(\d+)[.)])\s+(.*)/)) { const k = m[1] ? 'ol' : 'ul'; if (para.length || (list && list !== k)) flush(); if (!list) { list = k; out += k === 'ol' && m[1] !== '1' ? `<ol start="${m[1]}">` : `<${k}>`; } out += `<li>${inl(m[2])}</li>`; } else if (m = l.match(/^#{1,5}\s+(.*)/)) { flush(); out += `<h3>${inl(m[1])}</h3>`; } else if (!l.trim()) { if (para.length) flush(); } else { if (list) flush(); para.push(l); } });
   }); flush(); return out;
 }
 /* ---------- lazy files ---------- */
 const jsFile = (() => { const m = {}; return src => m[src] ??= new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => { delete m[src]; s.remove(); no(new Error('load')); }; document.head.append(s); }); })();
-const needProbs = () => window.PROB ? Promise.resolve(window.PROB) : jsFile('js/problems.js').then(() => window.PROB);
+const needProbs = () => Promise.all([window.PROB || jsFile('js/problems.js'), window.CODES || jsFile('js/codes.js')]).then(() => window.PROB);
+/* one problem in a language that can run here: its solution, tests, helpers, examples and starting code */
+const inLang = (s, lang) => { const p = window.PROB[s], o = lang === 'py' ? null : window.CODES.prob[s]; return o?.js ? { ...p, x: '', ...o, c: o.js, lang: 'js' } : { ...p, lang: 'py' }; };
+/* the texts use Python names such as `True` and `get_min`. This shows them as the other languages write them */
+const say = (t, lang) => lang === 'py' ? t : t.replace(/\bTrue\b/g, 'true').replace(/\bFalse\b/g, 'false').replace(/\bNone\b/g, lang === 'cpp' ? 'nullptr' : 'null').replace(/\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/g, w => w.replace(/_(\w)/g, (_, c) => c.toUpperCase()));
 
-/* ---------- the Python runner: in a worker, so an endless loop never freezes the page ---------- */
-const Py = (() => {
+/* ---------- the code runners: each in a worker, so an endless loop never freezes the page ---------- */
+const runner = (file, lib) => {
   let wk = null, n = 0, dead = false; const wait = new Map, drop = () => { wk?.terminate(); wk = null; };
-  const here = async (fn, args) => { await jsFile('js/py.js'); await new Promise(r => setTimeout(r, 30)); return PY[fn](...args); };
-  const start = () => { try { wk = new Worker('js/py.js'); } catch { dead = true; return; } wk.onmessage = e => { const w = wait.get(e.data.id); wait.delete(e.data.id); w?.ok(e.data.r); }; wk.onerror = e => { e.preventDefault?.(); dead = true; drop(); const a = [...wait.values()]; wait.clear(); a.forEach(w => here(w.fn, w.args).then(w.ok, w.no)); }; };
+  const here = async (fn, args) => { await jsFile(file); await new Promise(r => setTimeout(r, 30)); return lib()[fn](...args); };
+  const start = () => { try { wk = new Worker(file); } catch { dead = true; return; } wk.onmessage = e => { const w = wait.get(e.data.id); wait.delete(e.data.id); w?.ok(e.data.r); }; wk.onerror = e => { e.preventDefault?.(); dead = true; drop(); const a = [...wait.values()]; wait.clear(); a.forEach(w => here(w.fn, w.args).then(w.ok, w.no)); }; };
   return { run(fn, args, ms = 12000) {
     if (!dead && !wk) start(); if (dead) return here(fn, args); const id = ++n;
     return new Promise((ok, no) => { const tm = setTimeout(() => { if (!wait.has(id)) return; drop(); const a = [...wait.entries()]; wait.clear(); a.forEach(([k, w]) => k === id ? w.ok({ error: { type: 'Stopped', msg: 'The code ran for too long. Look for a loop that never ends.' }, tests: [], out: '' }) : w.ok({ error: { type: 'Stopped', msg: 'Stopped. Run it again.' }, tests: [], out: '' })); }, ms); const end = f => v => { clearTimeout(tm); f(v); }; wait.set(id, { ok: end(ok), no: end(no), fn, args }); wk.postMessage({ id, fn, args }); });
   } };
-})();
+};
+const Runner = { py: runner('js/py.js', () => PY), js: runner('js/run.js', () => JSR) };
+
+/* JavaScript does not say where a typing mistake is. A worker that only loads the code does */
+const errorLine = code => new Promise(ok => {
+  let w, u; const end = n => { clearTimeout(tm); w?.terminate(); u && URL.revokeObjectURL(u); ok(n); }, tm = setTimeout(() => end(0), 1500);
+  try { u = URL.createObjectURL(new Blob([`"use strict";(() => {${code}\n});`], { type: 'text/javascript' })); w = new Worker(u); w.onerror = e => { e.preventDefault?.(); end(e.lineno || 0); }; } catch { end(0); }
+});
+async function runTests(lang, code, tests, extra) {
+  const r = await Runner[lang].run('check', [code, tests, extra || '']);
+  if (lang === 'js' && r.error?.type === 'SyntaxError' && !r.error.line) { const n = await errorLine(code); if (n && n <= code.split('\n').length) r.error.line = n; } return r;
+}
 
 /* ---------- small drawings ---------- */
 /* a tree from its level order list, the same order the problems use */
@@ -37,18 +60,20 @@ function treeSvg(a, on = []) {
 const example = d => d.k ? `<dl class="io"><dt>Calls</dt><dd><code>${esc(d.i)}</code></dd></dl>` : `<dl class="io"><dt>Input</dt><dd><code>${esc(d.i)}</code>${d.t ? treeSvg(d.t) : ''}</dd><dt>${esc(d.l || 'Result')}</dt><dd><code>${esc(d.o)}</code>${d.u ? treeSvg(d.u) : ''}</dd></dl>`;
 
 /* ---------- turning a recorded run into small, explained steps ---------- */
-function storyOf(code, tr) {
+function storyOf(code, tr, lang = 'py') {
   const L = code.split('\n'), F = tr.frames, out = [], same = (a, b) => JSON.stringify(a) === JSON.stringify(b), low = {}; F.forEach(f => low[f.fn] = Math.min(low[f.fn] ?? 99, f.d));
   const short = s => { const x = short0(s); return x.length > 70 ? '' : x; }, short0 = s => s.t === 'v' ? s.s : s.t === 'n' ? s.a.join(' → ') || 'empty' : s.t === 'l' && s.a.length <= 8 && !s.more ? ({ set: '{', tuple: '(' }[s.k] || '[') + s.a.join(', ') + ({ set: '}', tuple: ')' }[s.k] || ']') : '';
-  const goals = n => (/^for\s+(.+?)\s+in\s/.exec((L[n - 1] || '').trim())?.[1] || '').match(/[A-Za-z_]\w*/g) || [], flat = vs => vs.flatMap(([n, s]) => n === 'self' && s.t === 'o' ? s.a.map(([k, v]) => ['self.' + k, v]) : [[n, s]]);
+  const js = lang === 'js', word = /[A-Za-z_$][\w$]*/g, goals = n => { const l = (L[n - 1] || '').trim(); if (!js) return (/^for\s+(.+?)\s+in\s/.exec(l)?.[1] || '').match(word) || []; const m = /^(?:\w+:\s*)?for\s*\((?:const|let|var)?\s*(?:(.+?)\s+(?:of|in)\s|([^;]*);)/.exec(l); return (m?.[1] ? m[1].match(word) : m?.[2]?.match(/[A-Za-z_$][\w$]*(?=\s*=(?!=))/g)) || []; }, flat = vs => vs.flatMap(([n, s]) => (n === 'self' || n === 'this') && s.t === 'o' ? s.a.map(([k, v]) => [n + '.' + k, v]) : [[n, s]]);
+  /* the condition of an if or while, and what follows it on the same line */
+  const asks = (txt, line, any) => { if (!js) { const m = /^(?:if|elif|while)\s+(.*?):(.*)$/.exec(txt); return m && [m[1], m[2].trim()]; } const m = (any ? /^(?:\}\s*)?(?:\w+:\s*)?(?:else\s+)?(?:if|while|for)\s*\(/ : /^(?:\}\s*)?(?:else\s+)?(?:if|while)\s*\(/).exec(txt); if (!m) return null; let t = txt, k = line; for (; ;) { let d = 1, j = m[0].length; for (; j < t.length && d; j++) d += t[j] === '(' ? 1 : t[j] === ')' ? -1 : 0; if (!d) return [t.slice(m[0].length, j - 1), t.slice(j).trim().replace(/^\{$|;$/, ''), k]; if (k >= L.length) return null; t += ' ' + L[k++].trim(); } };
   F.forEach((f, i) => {
-    const nx = F[i + 1], txt = (L[f.line - 1] || '').trim(), near = nx && nx.d === f.d && nx.fn === f.fn; if (f.k === 'line' && near && nx.k === 'ret' && nx.line === f.line) return;
+    const nx = F[i + 1], full = (L[f.line - 1] || '').trim(), txt = f.in ? asks(full, f.line, 1)?.[1] || full.replace(/^\}?\s*else\s+/, '') : full, near = nx && nx.d === f.d && nx.fn === f.fn; if (f.k === 'line' && near && nx.k === 'ret' && nx.line === f.line) return;
     const old = new Map(flat(f.vars)), tg = near && nx.k === 'for' ? goals(nx.line) : [], vars = f.k === 'line' && near ? flat(nx.vars).filter(([n]) => !tg.includes(n) || old.has(n)).map(([n, s]) => tg.includes(n) ? [n, old.get(n)] : [n, s]) : flat(f.vars), ch = []; let cap = '', m;
     if (f.k === 'line' && near) vars.forEach(([n, s]) => { if (!old.has(n) || !same(old.get(n), s)) ch.push([n, s]); });
-    if (f.k === 'ret') { const p = out.at(-1); if (p && p.fn === f.fn) { const o = new Map(p.vars); vars.forEach(([n, s]) => { if (!o.has(n) || !same(o.get(n), s)) ch.push([n, s]); }); } cap = f.ret == null || f.ret === 'None' ? (/^return None\b/.test(txt) ? `${f.fn} gives back None.` : /^return\b/.test(txt) ? `${f.fn} stops here.` : `${f.fn} is finished.`) : `${f.fn} gives back ${f.ret}.`; }
+    if (f.k === 'ret') { const p = out.at(-1); if (p && p.fn === f.fn) { const o = new Map(p.vars); vars.forEach(([n, s]) => { if (!o.has(n) || !same(o.get(n), s)) ch.push([n, s]); }); } cap = f.ret == null || f.ret === 'None' ? (/^return None\b/.test(txt) ? `${f.fn} gives back None.` : (js ? /\breturn\b/ : /^return\b/).test(txt) ? `${f.fn} stops here.` : `${f.fn} is finished.`) : `${f.fn} gives back ${f.ret}.`; }
     else if (f.k === 'for') { const t = goals(f.line), v = new Map(vars), a = t.filter(n => v.has(n)).map(n => [n, v.get(n)]); a.forEach(x => ch.push(x)); cap = 'Next round of the loop' + (a.length ? ': ' + a.map(([n, s]) => `${n} is ${short(s) || 'set'}`).join(', ') : '') + '.'; }
-    else if (m = /^(if|elif|while)\s+(.*?):(.*)$/.exec(txt)) { let b = f.line; while (b < L.length && !L[b].trim()) b++; const yes = near && !m[3].trim() ? nx.line === b + 1 || (/^(for|def|nonlocal|global|try|with|class|#|pass)\b|^#/.test((L[b] || '').trim()) ? null : false) : null; cap = `Is “${m[2]}” true?` + (yes == null ? '' : yes ? ' Yes, go inside.' : ' No, skip it.'); }
-    if (!cap && nx && nx.d > f.d) { const a = flat(nx.vars).filter(([n]) => !n.startsWith('self.')).slice(0, 4).map(([n, s]) => `${n} = ${short(s) || '…'}`); cap = `Call ${nx.fn}${a.length ? ' with ' + a.join(', ') : ''}.`; }
+    else if (!f.in && (m = asks(txt, f.line))) { let b = m[2] || f.line; while (b < L.length && (!L[b].trim() || js && /^\/\//.test(L[b].trim()))) b++; const yes = !near ? null : !m[1] ? nx.line === b + 1 || ((js ? /^(for|function|class|try|switch|do|\w+:)(?!\w)/ : /^(for|def|nonlocal|global|try|with|class|#|pass)\b|^#/).test((L[b] || '').trim()) ? null : false) : js ? !!nx.in && nx.line === f.line : null; cap = `Is “${m[0]}” true?` + (yes == null ? '' : yes ? m[1] ? ' Yes.' : ' Yes, go inside.' : ' No, skip it.'); }
+    if (!cap && nx && nx.d > f.d) { const a = flat(nx.vars).filter(([n]) => !/^(self|this)\./.test(n)).slice(0, 4).map(([n, s]) => `${n} = ${short(s) || '…'}`); cap = `Call ${nx.fn}${a.length ? ' with ' + a.join(', ') : ''}.`; }
     if (!cap && ch.length) cap = ch.slice(0, 3).map(([n, s]) => old.has(n) && s.t !== 'v' ? `${n} changes${short(s) ? ' to ' + short(s) : ''}` : `${n} becomes ${short(s) || 'ready'}`).join(', ') + '.';
     if (!cap) cap = /^(break|continue)\b/.test(txt) ? (txt[0] === 'b' ? 'Leave the loop.' : 'Go to the next round.') : `Run: ${txt}`;
     out.push({ line: f.line, fn: f.fn, deep: f.d - low[f.fn], vars, ch: new Set(ch.map(x => x[0])), cap: cap[0] === cap[0].toLowerCase() && /^[a-z]/.test(cap) && f.k !== 'ret' && !ch.length ? cap[0].toUpperCase() + cap.slice(1) : cap });
@@ -58,7 +83,7 @@ const rx = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 function varsHtml(st, code) {
   const num = new Map(st.vars.filter(([, s]) => s.t === 'v' && /^-?\d+$/.test(s.s)).map(([n, s]) => [n, +s.s])), small = [], big = [];
   /* which number variables are used as a position in this list: found in the code itself */
-  const at = (n, len) => { const r = {}; for (const m of code.matchAll(new RegExp('(?<![\\w.])' + rx(n) + '\\[([A-Za-z_]\\w*)', 'g'))) { const v = num.get(m[1]); if (v != null && v >= 0 && v < len) (r[v] ??= new Set).add(m[1]); } const e = new RegExp('for ([A-Za-z_]\\w*),.* in enumerate\\(' + rx(n) + '\\)').exec(code)?.[1], v = num.get(e); if (v != null && v >= 0 && v < len) (r[v] ??= new Set).add(e); return r; };
+  const at = (n, len) => { const r = {}; for (const m of code.matchAll(new RegExp('(?<![\\w.])' + rx(n) + '\\[([A-Za-z_]\\w*)', 'g'))) { const v = num.get(m[1]); if (v != null && v >= 0 && v < len) (r[v] ??= new Set).add(m[1]); } const e = new RegExp('for ([A-Za-z_]\\w*),.* in enumerate\\(' + rx(n) + '\\)').exec(code)?.[1] || new RegExp('\\[([A-Za-z_]\\w*),.*\\] of ' + rx(n) + '\\.entries\\(').exec(code)?.[1], v = num.get(e); if (v != null && v >= 0 && v < len) (r[v] ??= new Set).add(e); return r; };
   const cells = (a, idx, more, k) => a.length ? `<span class="cells">${a.map((x, i) => `<span class="cell${idx[i] ? ' at' : ''}"><b>${esc(x)}</b>${k === 'set' ? '' : `<small>${idx[i] ? [...idx[i]].map(esc).join(' ') : i}</small>`}</span>`).join('')}${more ? `<span class="mut">and ${more} more</span>` : ''}</span>` : '<span class="mut">empty</span>';
   st.vars.forEach(([n, s]) => {
     const c = st.ch.has(n) ? ' ch' : '', row = h => big.push(`<div class="vr${c}"><dt>${esc(n)}</dt><dd>${h}</dd></div>`);
@@ -118,7 +143,7 @@ const Popup = (() => {
     if (voice && s.say) Voice.say(s.say, speed).then(() => { if (my === tok) tm = setTimeout(next, 350); }, e => { if (my !== tok) return; if (['not_granted', 'none', 'not-allowed'].includes(e?.code)) { voice = false; qc('.vo').hidden = true; } plain(); }); else { if (voice) Voice.stop(); plain(); }
   }
   function drawCode(s) {
-    if (codeFor !== info.key) { codeFor = info.key; box.innerHTML = `<div class="vcode"><pre class="code" tabindex="0">${hl(s.code).split('\n').map((l, k) => `<span class="cl"><i>${k + 1}</i>${l || ' '}</span>`).join('')}</pre><div class="vv"></div></div>`; box.scrollTop = 0; }
+    if (codeFor !== info.key) { codeFor = info.key; box.innerHTML = `<div class="vcode"><pre class="code" tabindex="0">${hl(s.code, s.lang).split('\n').map((l, k) => `<span class="cl"><i>${k + 1}</i>${l || ' '}</span>`).join('')}</pre><div class="vv"></div></div>`; box.scrollTop = 0; }
     const pre = box.querySelector('pre'), ls = pre.children; pre.querySelector('.on')?.classList.remove('on'); const l = ls[s.step.line - 1]; if (l) { l.classList.add('on'); const t = l.offsetTop; if (t < pre.scrollTop + 30 || t > pre.scrollTop + pre.clientHeight - 60) pre.scrollTop = t - pre.clientHeight / 2.5; }
     const v = box.querySelector('.vv'), tr = s.tree ? treeSvg(s.tree, s.step.vars.filter(([, x]) => x.t === 'v' && x.s.startsWith('node ')).map(([, x]) => x.s.slice(5))) : '';
     v.innerHTML = `<p class="vin">Inside <code>${esc(s.step.fn)}</code>${s.step.deep > 0 ? `, ${s.step.deep} call${s.step.deep > 1 ? 's' : ''} deep` : ''}</p>${tr}${varsHtml(s.step, s.code)}`;
@@ -142,13 +167,13 @@ const Popup = (() => {
 const stepList = (a, n, cls = '') => `<ol class="steps ${cls}">${a.slice(0, n + 1).map((x, k) => `<li class="${k === n ? 'now' : ''}"><div>${k === n ? md(x) : `<div class="past">${md(x)}</div>`}</div></li>`).join('')}</ol>`;
 
 /* the solution of one coding problem as a video: problem, idea, the code running, cost */
-async function walkScenes(slug, title, cls) {
-  const p = (await needProbs())[slug], d = p.d[0], r = [], t = (part, html, say, ms) => r.push({ part, html, say, ms: ms || Popup.read(say) });
-  t('Problem', `<div class="vtext big">${md(p.s)}</div>`, p.s); t('Problem', `<div class="vtext"><h3>For example</h3>${example(d)}</div>`, 'Look at this example.', 5500);
-  p.e.forEach((x, n) => t('Idea', `<div class="vtext">${stepList(p.e, n, cls)}</div>`, x));
-  let tr = null; try { tr = await Py.run('trace', [p.c, p.t[0][0], p.x || '']); } catch { }
-  const st = tr && !tr.error && tr.frames?.length ? storyOf(p.c, tr) : []; const ms = Math.max(380, Math.min(1700, 60000 / st.length));
-  st.forEach((s, n) => r.push({ part: 'Code', code: p.c, step: s, tree: d.t, cap: s.cap, say: n ? '' : 'Now watch the code run on this example.', ms: n ? ms : 2200 })); if (!st.length) t('Code', `<pre class="code" tabindex="0">${hl(p.c)}</pre>`, 'This is the code.', 9000);
+async function walkScenes(slug, title, cls, lang) {
+  await needProbs(); const p = inLang(slug, lang), w = s => say(s, p.lang), d = p.d[0], r = [], t = (part, html, say, ms) => r.push({ part, html, say, ms: ms || Popup.read(say) });
+  t('Problem', `<div class="vtext big">${md(w(p.s))}</div>`, w(p.s)); t('Problem', `<div class="vtext"><h3>For example</h3>${example(d)}</div>`, 'Look at this example.', 5500);
+  const ideas = p.e.map(w); ideas.forEach((x, n) => t('Idea', `<div class="vtext">${stepList(ideas, n, cls)}</div>`, x));
+  let tr = null; try { tr = await Runner[p.lang].run('trace', [p.c, p.t[0][0], p.x || '']); } catch { }
+  const st = tr && !tr.error && tr.frames?.length ? storyOf(p.c, tr, p.lang) : []; const ms = Math.max(380, Math.min(1700, 60000 / st.length));
+  st.forEach((s, n) => r.push({ part: 'Code', code: p.c, lang: p.lang, step: s, tree: d.t, cap: s.cap, say: n ? '' : 'Now watch the code run on this example.', ms: n ? ms : 2200 })); if (!st.length) t('Code', `<pre class="code" tabindex="0">${hl(p.c, p.lang)}</pre>`, 'This is the code.', 9000);
   const more = tr?.more ? `<p class="mut">The full run has ${tr.total} steps. The video shows the first part, the rest repeats the same idea.</p>` : '';
   t('Cost', `<div class="vtext"><h3>${d.k ? 'Every call gave the right answer' : 'The answer'}</h3>${d.k ? '' : `<p class="bigcode"><code>${esc(d.o)}</code></p>`}${more}<h3>What it costs</h3>${md(p.o)}<div class="bar"><a class="btn pri" href="#p-${slug}">Try it yourself</a><button data-v="again">Watch again</button></div></div>`, 'What it costs. ' + p.o); return r;
 }

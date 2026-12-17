@@ -20,7 +20,7 @@ button:hover,.btn:hover{background:var(--soft)}button:disabled{opacity:.5;cursor
 input,textarea{width:100%;min-height:44px;font-size:16px;padding:9px 12px;border:2px solid var(--rule);border-radius:8px;background:var(--bg)}textarea{resize:vertical;line-height:1.45}
 input:focus,textarea:focus{border-color:var(--fb)}input[type=checkbox]{width:22px;height:22px;min-height:0;accent-color:var(--gt);flex:none;margin:0}
 .mut{color:var(--mut)}.sm{font-size:14.5px}[hidden]{display:none!important}
-.noai :is(#askbtn,#tutor,#pask,#dask,#grade,[data-asktopic],[data-tr],[data-line],[data-mock]){display:none!important}
+.noai :is(#askbtn,#tutor,#pask,#dask,#grade,[data-asktopic],[data-line],[data-mock]){display:none!important}
 .skip{position:absolute;left:-999px}.skip:focus{left:16px;top:8px;z-index:9;background:var(--bg);padding:10px}
 
 .top{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:8px 24px;padding:10px max(16px,calc((100vw - 1240px)/2));background:var(--bg);border-top:6px solid var(--fb);border-bottom:1px solid var(--rule)}
@@ -32,7 +32,7 @@ main{max-width:1272px;margin:auto;padding:32px 16px 80px;display:block}
 @media(max-width:960px){.top{flex-wrap:wrap}.brand{flex:1}.top nav{order:3;flex-basis:100%;justify-content:space-between;margin:0 -8px -10px;gap:0}.top nav a{padding:11px 6px;font-size:15px}main{padding-top:24px}}
 @media(min-width:1100px){body.ask main{margin-inline:max(16px,calc((100vw - 1240px)/2 - 200px)) 420px;padding-inline:16px}}
 
-.seg{display:inline-flex;flex-wrap:wrap;border:2px solid var(--ink);border-radius:8px;overflow:hidden}.seg button{border:0;border-radius:0}
+.seg{display:inline-flex;flex-wrap:wrap;border:2px solid var(--ink);border-radius:8px;overflow:hidden}.seg button{border:0;border-radius:0}.cbox{display:grid;gap:12px;justify-items:start}.cbox>:is(.code,.heap){width:100%;min-width:0}.cbox .bar{margin-top:0}.langs button{font-size:14.5px;padding:5px 12px;min-height:34px}.edh .langs{border-width:1px}
 .bar{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
 .hero{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:20px 48px;align-items:end}
 .hero p{max-width:46ch}.hero .bar{margin-top:16px}
