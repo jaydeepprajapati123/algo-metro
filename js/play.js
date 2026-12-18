@@ -27,15 +27,24 @@ const say = (t, lang) => lang === 'py' ? t : t.replace(/\bTrue\b/g, 'true').repl
 
 /* ---------- the code runners: each in a worker, so an endless loop never freezes the page ---------- */
 const runner = (file, lib) => {
-  let wk = null, n = 0, dead = false; const wait = new Map, drop = () => { wk?.terminate(); wk = null; };
+  let wk = null, n = 0, dead = false; const wait = new Map, drop = () => { wk?.terminate(); wk = null; }, halt = () => { drop(); const a = [...wait.values()]; wait.clear(); a.forEach(w => w.ok({ error: { type: 'Stopped', msg: 'Stopped. Run it again.' }, tests: [], out: '' })); };
   const here = async (fn, args) => { await jsFile(file); await new Promise(r => setTimeout(r, 30)); return lib()[fn](...args); };
   const start = () => { try { wk = new Worker(file); } catch { dead = true; return; } wk.onmessage = e => { const w = wait.get(e.data.id); wait.delete(e.data.id); w?.ok(e.data.r); }; wk.onerror = e => { e.preventDefault?.(); dead = true; drop(); const a = [...wait.values()]; wait.clear(); a.forEach(w => here(w.fn, w.args).then(w.ok, w.no)); }; };
-  return { run(fn, args, ms = 12000) {
+  return { stop: halt, get dead() { return dead; }, run(fn, args, ms = 12000) {
     if (!dead && !wk) start(); if (dead) return here(fn, args); const id = ++n;
     return new Promise((ok, no) => { const tm = setTimeout(() => { if (!wait.has(id)) return; drop(); const a = [...wait.entries()]; wait.clear(); a.forEach(([k, w]) => k === id ? w.ok({ error: { type: 'Stopped', msg: 'The code ran for too long. Look for a loop that never ends.' }, tests: [], out: '' }) : w.ok({ error: { type: 'Stopped', msg: 'Stopped. Run it again.' }, tests: [], out: '' })); }, ms); const end = f => v => { clearTimeout(tm); f(v); }; wait.set(id, { ok: end(ok), no: end(no), fn, args }); wk.postMessage({ id, fn, args }); });
   } };
 };
 const Runner = { py: runner('js/py.js', () => PY), js: runner('js/run.js', () => JSR) };
+/* a second pair for the large inputs, so that a slow check never blocks the tests */
+const Fast = { py: runner('js/py.js', () => PY), js: runner('js/run.js', () => JSR) };
+/* runs the solution of the app and then the learner's code on one large input. null = nothing to say */
+async function speedCheck(s, lang, code, p) {
+  const c = speedCall(s, lang), R = Fast[lang]; if (!c || Runner[lang].dead) return null; R.stop();
+  const none = lang === 'py' ? 'None' : 'null', go = (src, ms) => R.run('check', [src, [[c.ex, none]], p.x || ''], ms).then(r => ({ e: r.error || r.tests[0]?.error, got: r.tests[0]?.got }));
+  const want = await go(p.c, 12000); if (want.e) return null; const t = performance.now(), r = await go(code, lang === 'py' ? 12000 : 4000), ms = performance.now() - t;
+  return { size: c.size, ms, slow: r.e?.type === 'Stopped', error: r.e, got: r.got, want: want.got, same: r.got === want.got };
+}
 
 /* JavaScript does not say where a typing mistake is. A worker that only loads the code does */
 const errorLine = code => new Promise(ok => {
@@ -176,6 +185,35 @@ async function walkScenes(slug, title, cls, lang) {
   st.forEach((s, n) => r.push({ part: 'Code', code: p.c, lang: p.lang, step: s, tree: d.t, cap: s.cap, say: n ? '' : 'Now watch the code run on this example.', ms: n ? ms : 2200 })); if (!st.length) t('Code', `<pre class="code" tabindex="0">${hl(p.c, p.lang)}</pre>`, 'This is the code.', 9000);
   const more = tr?.more ? `<p class="mut">The full run has ${tr.total} steps. The video shows the first part, the rest repeats the same idea.</p>` : '';
   t('Cost', `<div class="vtext"><h3>${d.k ? 'Every call gave the right answer' : 'The answer'}</h3>${d.k ? '' : `<p class="bigcode"><code>${esc(d.o)}</code></p>`}${more}<h3>What it costs</h3>${md(p.o)}<div class="bar"><a class="btn pri" href="#p-${slug}">Try it yourself</a><button data-v="again">Watch again</button></div></div>`, 'What it costs. ' + p.o); return r;
+}
+/* the learner's own code on one test: the test, each step, then what came out and what was expected */
+async function ownScenes(code, lang, [ex, want], extra) {
+  const r = [], n = code.split('\n').length, add = (part, html, say, ms) => r.push({ part, html, say, ms: ms || Popup.read(say) }), io = rows => `<dl class="io">${rows.map(([a, b]) => `<dt>${a}</dt><dd><code>${esc(b)}</code></dd>`).join('')}</dl>`;
+  const m = /\btree\((\[[^\]]*\])\)/.exec(ex); let tree; try { tree = m && JSON.parse(m[1].replace(/None/g, 'null')); } catch { }
+  const tr = await Runner[lang].run('trace', [code, ex, extra || '', 1000]), err = tr.error, endless = tr.endless || err?.type === 'Stopped', cut = tr.more, all = tr.frames || [], loop = [...new Set(all.slice(-40).map(f => f.line))].sort((a, b) => a - b), F = endless ? all.slice(0, 60) : all;
+  /* JavaScript does not say where a typing mistake is */
+  if (lang === 'js' && err?.type === 'SyntaxError' && !err.line) err.line = await errorLine(code);
+  let ok = null, got = tr.result; if (!err && !endless && want != null) { const c = (await runTests(lang, code, [[ex, want]], extra)).tests[0]; if (c && !c.error) { ok = c.ok; got = c.got; } }
+  add('Test', `<div class="vtext"><h3>Your code runs on this test</h3>${io([['Call', ex], ...(want == null ? [] : [['Expected', want]])])}${tree ? treeSvg(tree) : ''}</div>`, 'Your code runs on this test.', 3500);
+  const st = F.length ? storyOf(code, { frames: F }, lang) : [], ms = Math.max(450, Math.min(1700, 90000 / st.length)), line = err?.line >= 1 && err.line <= n ? err.line : 0, part = 'Your code';
+  st.forEach(s => r.push({ part, code, lang, step: s, tree, cap: s.cap, say: '', ms }));
+  /* the step that breaks gets its own picture, with the variables as they were */
+  if (err && line && st.length && !cut && !endless) r.push({ part, code, lang, step: { ...st.at(-1), line, ch: new Set }, tree, cap: `It stops here: ${err.msg}`, say: '', ms: 5000 });
+  const tail = cut || endless ? `<p class="mut">This run is long, so you saw the first ${st.length} steps.</p>` : '';
+  const [head, body] = err?.type === 'Player' ? ['This code cannot be shown step by step', '<p>It uses something the player does not know. Your tests still work, so use Run tests, or print values to see what happens.</p>']
+    : endless ? ['Your code does not stop', `<p>It ran for too many steps. ${loop.length ? `It keeps repeating line${loop.length > 1 ? `s ${loop[0]} to ${loop.at(-1)}` : ' ' + loop[0]}. ` : ''}Look at the condition of the loop: which variable must change so that it becomes false?</p>`]
+    : err ? [st.length ? 'Your code stopped with an error' : 'Your code did not start', `<p class="mono">${esc(`${err.type}: ${err.msg}`)}${line ? ` (line ${line})` : ''}</p>${st.length && !cut ? '<p>Go one step back and look at the variables. Which one is not what you expected?</p>' : ''}`]
+    : ok === false ? ['Not the expected answer', `${io([['Expected', want], ['You got', got]])}<p>Go back through the steps. Find the first one where a variable is not what you expected.</p>`]
+    : [ok ? 'This is the right answer' : 'Your code finished', io([['Result', got]]) + (ok ? '<p>Run all tests to see if it works for the others too.</p>' : '')];
+  add('Result', `<div class="vtext"><h3>${head}</h3>${body}${!st.length && !err ? '<p class="mut">There are no single steps to show for this code.</p>' : ''}${tail}<div class="bar"><button class="pri" data-v="close">Back to my code</button><button data-v="again">Watch again</button></div></div>`, head + '.'); return r;
+}
+/* the last hint: the setup of the solution and the start of its main loop */
+function firstLines(p) {
+  const js = p.lang === 'js', L = p.c.split('\n'), key = l => l.replace(/\s*[:{]?\s*$/, ''), head = key(p.b.split('\n')[0]), a = Math.max(0, L.findIndex(l => key(l) === head)), ind = l => /^ */.exec(l)[0].length; let z = a + 1; while (z < L.length && (!L[z].trim() || ind(L[z]) > 0)) z++;
+  const body = L.slice(a + 1, z), klass = /^class /.test(L[a]); let n;
+  if (klass) { n = body.findIndex((l, k) => k && !l.trim()); if (n < 0 || n > body.length * .55) n = Math.max(1, Math.floor(body.length * .45)); }
+  else { const loop = body.findIndex(l => /^\s*(for|while)\b/.test(l)), half = Math.max(1, Math.floor(body.length / 2)); n = Math.min(half, 8, loop < 0 ? 99 : loop + 1); while (n > 1 && !body[n - 1].trim()) n--; }
+  const pad = ' '.repeat(ind(body.slice(n).find(l => l.trim()) || '')); return [L[a], ...body.slice(0, n), ...(klass ? [''] : []), `${pad}${js ? '//' : '#'} now it is your turn`].join('\n');
 }
 /* a topic as a short lesson: what it is, the ideas, the simulation, common mistakes */
 function lessonScenes(t, cls) {

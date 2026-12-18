@@ -90,6 +90,11 @@ const JSR = (() => {
   }
   function record(src) {
     const t = tokens(src); let i = 0, o = '', last = 0; const s = () => t[i]?.s, bad = m => { throw new Error(`${m} at line ${t[i]?.line} near ${t.slice(i, i + 6).map(x => x.s).join(' ')}`); };
+    /* learners leave out semicolons, so a statement also ends where JavaScript itself would end it: at a }, at the end, or at a new line that cannot go on */
+    const FULL = /^(?:[\w$#"'`)\]}]|\/.)/, HALF = /^(?:new|typeof|void|delete|await|return|throw|in|of|instanceof|case|do|else|extends|yield|const|let|var)$/, MORE = /^(?:[.,;:?*%&|^<>=)\]([`\/]|[-+]|!=|in$|instanceof$)/;
+    const twin = j => /^[-+]$/.test(t[j]?.s) && t[j + 1]?.s === t[j].s && t[j].b === t[j + 1].a, whole = j => j >= 0 && (FULL.test(t[j].s) && !HALF.test(t[j].s) || twin(j - 1) && whole(j - 2));
+    const newline = () => i > 0 && i < t.length && src.slice(t[i - 1].b, t[i].a).includes('\n'), ended = () => i >= t.length || s() === ';' || s() === '}' || newline() && whole(i - 1) && (!MORE.test(s()) || twin(i));
+    const semi = () => { if (s() === ';') take(); else if (ended() || newline()) o += ';'; else bad('no end of the statement'); };
     const take = () => { const x = t[i++]; if (!x) bad('end'); o += src.slice(last, x.b); last = x.b; return x.s; }, want = x => s() === x ? take() : bad('need ' + x), OPEN = '([{', SHUT = ')]}';
     const add = x => { if (t[i]) { o += src.slice(last, t[i].a); last = t[i].a; } o += x; };
     /* scopes: every name is read through a small function, a name that is not ready yet is left out */
@@ -100,23 +105,27 @@ const JSR = (() => {
     function params(sc) { want('('); while (s() !== ')') { names(sc); if (s() === '=') { take(); expr(sc, [',', ')']); } if (s() === ',') take(); } take(); }
     function body(sc) { const line = t[i].line; void line; want('{'); add(`const __d=__T.in(${JSON.stringify(sc.fn)});try{`); while (s() !== '}') stmt(sc); add(`__T.s("ret",${t[i].line},${view(sc)});}finally{__T.out(__d)}`); take(); }
     const top = sc => !sc.fn;
-    function klass(sc) { take(); const n = scope(sc); if (s() !== '{') take(); if (s() === 'extends') { take(); while (s() !== '{') take(); } want('{'); while (s() !== '}') { if (s() === ';') { take(); continue; } while (/^(static|get|set)$/.test(s()) && t[i + 1].s !== '(') take(); const nm = take(); if (s() === '(') { const f = scope(n, { fn: nm, self: 1 }); params(f); body(f); } else { if (s() === '=') { take(); expr(n, [';'], nm); } } } take(); }
+    function klass(sc) { take(); const n = scope(sc); if (s() !== '{') take(); if (s() === 'extends') { take(); while (s() !== '{') take(); } want('{'); while (s() !== '}') { if (s() === ';') { take(); continue; } while (/^(static|get|set|async|\*)$/.test(s()) && !/^[(=;}]$/.test(t[i + 1].s)) take(); const nm = take(); if (s() === '(') { const f = scope(n, { fn: nm, self: 1 }); params(f); body(f); } else { if (s() === '=') { take(); expr(n, [';'], nm); } } } take(); }
     /* is the bracket here the start of an arrow function? */
     const arrow = () => { if (s() !== '(') return false; let d = 0, j = i; do { if (OPEN.includes(t[j].s)) d++; else if (SHUT.includes(t[j].s)) d--; j++; } while (d && j < t.length); return t[j]?.s === '=>'; };
     function lambda(sc, nm, end) { const f = scope(sc, { fn: nm || sc.fn || 'function' }); if (s() === '(') params(f); else f.n.push(take()); want('=>'); if (s() === '{') body(f); else expr(f, end, nm); }
     function expr(sc, end, nm = '') {
-      while (i < t.length && !end.includes(s())) {
-        if (s() === 'function') { take(); const g = /^\w/.test(s()) ? take() : nm, f = scope(sc, { fn: g || 'function', self: 1 }); params(f); body(f); } else if (s() === 'class') klass(sc); else if (arrow() || t[i + 1]?.s === '=>') lambda(sc, nm, [...end, ',']);
-        else if (OPEN.includes(s())) { const c = SHUT[OPEN.indexOf(take())]; while (s() !== c) { expr(sc, [c, ',']); if (s() === ',') take(); } take(); } else if (SHUT.includes(s())) return; else take(); nm = s() === ',' ? nm : '';
+      const from = i;
+      const open = end.includes(';') && !end.includes(')');
+      while (i < t.length && !end.includes(s()) && !(open && i > from && ended())) {
+        if (s() === 'function') { take(); if (s() === '*') take(); const g = /^\w/.test(s()) ? take() : nm, f = scope(sc, { fn: g || 'function', self: 1 }); params(f); body(f); } else if (s() === 'class') klass(sc); else if (arrow() || t[i + 1]?.s === '=>') lambda(sc, nm, [...end, ',']);
+        else if (OPEN.includes(s())) { const c = SHUT[OPEN.indexOf(take())]; while (s() !== c) { const was = i; expr(sc, [c, ',']); if (s() === ',') take(); if (i === was) bad('cannot read this'); } take(); } else if (SHUT.includes(s())) return; else take(); nm = s() === ',' ? nm : '';
       }
     }
     function declare(sc) { take(); for (;;) { const k = sc.n.length; names(sc); const one = sc.n.length === k + 1 ? sc.n[k] : ''; if (s() === '=') { take(); expr(sc, [',', ';', 'of', 'in'], one); } if (s() !== ',') return; take(); } }
     function block(sc) { const b = scope(sc); want('{'); while (s() !== '}') stmt(b); take(); }
     const inner = (sc, pre = '') => { if (s() === '{' && !pre) return block(sc); add('{' + pre); const b = scope(sc); if (s() === '{') { take(); while (s() !== '}') stmt(b); take(); } else { b.in = t[i - 1].line; stmt(b); } o += '}'; };
     const cond = (sc, line) => { want('('); if (!top(sc)) add(`(${hook('line', line, sc)},`); else add('('); while (s() !== ')') { expr(sc, [')', ',']); if (s() === ',') take(); } o += ')'; take(); };
+    /* the rest of a statement, with its commas */
+    const rest = sc => { for (let go = true; go;) { const was = i; expr(sc, [';', ',']); go = s() === ','; if (go) take(); else if (i === was && !ended()) bad('cannot read this'); } };
     function stmt(sc) {
       const { line } = t[i], w = s();
-      if (w === ';') return take(); if (w === '{') return block(sc); if (w === 'function') { take(); const n = take(), f = scope(sc, { fn: n, self: 0 }); params(f); return body(f); } if (w === 'class') { return klass(sc); }
+      if (w === ';') return take(); if (w === '{') return block(sc); if (w === 'function') { take(); if (s() === '*') take(); const n = take(), f = scope(sc, { fn: n, self: 0 }); params(f); return body(f); } if (w === 'class') { return klass(sc); }
       if (/^\w/.test(w) && t[i + 1]?.s === ':') { take(); take(); return stmt(sc); }
       if (w === 'if') { take(); cond(sc, line); inner(sc); if (s() === 'else') { take(); if (s() === 'if') stmt(sc); else inner(sc); } return; }
       if (w === 'while') { take(); cond(sc, line); return inner(sc); }
@@ -125,8 +134,8 @@ const JSR = (() => {
       if (w === 'try') { take(); block(sc); if (s() === 'catch') { take(); const f = scope(sc); if (s() === '(') { take(); names(f); want(')'); } block(f); } if (s() === 'finally') { take(); block(sc); } return; }
       if (w === 'switch') { take(); cond(sc, line); want('{'); const f = scope(sc); while (s() !== '}') { if (s() === 'case') { take(); expr(f, [':']); take(); } else if (s() === 'default') { take(); take(); } else stmt(f); } return take(); }
       if (!top(sc)) add(hook(sc.in === line ? 'in' : 'line', line, sc) + ';');
-      if (w === 'return') { take(); if (s() === ';') { add(` __T.s("ret",${line},${view(sc)})`); return take(); } add(' __T.r('); while (s() !== ';') { expr(sc, [';', ',']); if (s() === ',') take(); } o += `,${line},${view(sc)})`; return take(); }
-      if (/^(let|const|var)$/.test(w)) declare(sc); else while (s() !== ';') { expr(sc, [';', ',']); if (s() === ',') take(); else if (s() !== ';') bad('no ; after the statement'); } want(';');
+      if (w === 'return') { take(); if (ended() || newline()) { o += ` __T.s("ret",${line},${view(sc)})`; return semi(); } add(' __T.r(('); rest(sc); o += `),${line},${view(sc)})`; return semi(); }
+      if (/^(let|const|var)$/.test(w)) declare(sc); else if (/^(break|continue)$/.test(w)) { take(); if (!ended()) take(); } else rest(sc); semi();
     }
     const root = scope(null, { fn: '' }); while (i < t.length) stmt(root); return o + src.slice(last);
   }
@@ -141,10 +150,12 @@ const JSR = (() => {
   }
   class Enough extends Error { }
   function trace(code, ex, extra = '', max = 400) {
-    out = ''; const fr = [], stack = []; let total = 0, more = false, res, error = null;
+    out = ''; let rec; try { load(code, extra); } catch (e) { return { frames: [], error: explain(e, code.split('\n').length), more: false, total: 0 }; }
+    try { rec = record(code); load(rec, extra, { __T: {} }); } catch { return { frames: [], error: { type: 'Player', msg: 'This code cannot be shown step by step.' }, more: false, total: 0 }; }
+    const fr = [], stack = []; let total = 0, more = false, res, error = null;
     const put = (k, line, vars, ret) => { if (++total > 3e5) throw new Enough('too long'); if (fr.length >= max) { more = true; return; } const v = []; for (const [n, get] of vars) { let z; try { z = snap(get()); } catch { continue; } if (z) v.push([n, z]); } fr.push({ k: k === 'in' ? 'line' : k, ...(k === 'in' ? { in: 1 } : {}), line, d: stack.length, fn: stack.at(-1) || '', vars: v, ...(k === 'ret' ? { ret: ret === undefined ? null : clip(repr(plain(ret)), 120) } : {}) }); };
     const T = { in(n) { stack.push(n); return stack.length; }, out(d) { stack.length = d - 1; }, s: (k, line, vars) => put(k, line, vars), r: (v, line, vars) => { put('ret', line, vars, v); return v; } };
-    try { res = clip(repr(plain(load(record(code), extra, { __T: T })('(' + ex + ')'))), 300); } catch (e) { error = e instanceof Enough && fr.length ? null : explain(e, 1e9); } return { frames: fr, result: res, error, more, total };
+    try { res = clip(repr(plain(load(rec, extra, { __T: T })('(' + ex + ')'))), 300); } catch (e) { error = e instanceof Enough && fr.length ? null : explain(e, code.split('\n').length); } return { frames: fr, result: res, error, more, total, endless: total > 3e5 };
   }
   return { check, trace, record, heap: Heap.toString().replace(/^ {2}/gm, '') };
 })();
