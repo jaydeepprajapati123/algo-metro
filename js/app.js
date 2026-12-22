@@ -167,7 +167,8 @@ const watchTopic = (t, v) => Popup.open({ key: t.id, title: t.t, walk: 'Lesson',
 const qa = (t, i) => `<details data-qa="${t.id}:${i}"><summary>${esc(t.q[i][0])}</summary><div><p>${esc(t.q[i][1])}</p></div></details>`;
 function topic(t) {
   const c = CAT[t.cat], all = myTopics(), k = all.indexOf(t), pv = all[k - 1], nx = all[k + 1], sys = c.track === 1, s = st(t.id);
-  const first = t.cat === 'start'; const secs = [['idea', 'Key ideas', `<ul class="b">${t.c.map(x => `<li>${esc(x)}</li>`).join('')}</ul>`],
+  const first = t.cat === 'start'; const secs = [sys && t.cat !== 'lld' && ['lab', 'Try it with traffic', '<p class="mut">A ready-made design for this topic. Move the boxes, connect them, add new ones, and choose how many requests per second arrive. A box that gets too many becomes slow, then loses requests, and then crashes.</p><div id="lab"><p class="mut">Loading…</p></div>'],
+    ['idea', 'Key ideas', `<ul class="b">${t.c.map(x => `<li>${esc(x)}</li>`).join('')}</ul>`],
     t.plan && ['plan', 'How to answer it in the interview', `<ol class="steps">${t.plan.map(([a, b]) => `<li><div><h3>${esc(a)}</h3><p>${esc(b)}</p></div></li>`).join('')}</ol>`],
     t.th && ['rules', 'Rules and theorems', `<dl class="rules">${t.th.map(([a, b]) => `<div><dt>${esc(a)}</dt><dd>${esc(b)}</dd></div>`).join('')}</dl>`],
     ['cost', first ? 'Words to know' : sys ? 'Choices and numbers' : 'What it costs', `<table><tbody>${t.x.map(r => `<tr>${r.map(x => `<td>${esc(x)}</td>`).join('')}</tr>`).join('')}</tbody></table>`],
@@ -187,7 +188,21 @@ function topic(t) {
   <nav class="toc" aria-label="On this page"><button data-sec="sim">See it move</button>${secs.map(([i, h]) => `<button data-sec="${i}">${h}</button>`).join('')}</nav></div></div>
   <div class="jump"><nav id="jump" aria-label="Jump to a section" hidden><button data-sec="sim">See it move</button>${secs.map(([i, h]) => `<button data-sec="${i}">${h}</button>`).join('')}</nav><button data-jump aria-expanded="false" aria-controls="jump">On this page</button></div>`;
   const sp = $('.strip'), cur = $('[aria-current]', sp); sp.scrollLeft = cur.offsetLeft - sp.offsetLeft - (sp.clientWidth - cur.offsetWidth) / 2;
-  sim = mountSim($('#sim'), t.sim, { guess: 1 }); caption = () => sim?.caption() || ''; if (QUIZ[t.id]) quiz($('#quiz'), t); let n; $('#note').oninput = e => { const v = e.target.value; clearTimeout(n); n = setTimeout(() => change(t.id, x => x.note = v.slice(0, 8000)), 500); }; $('#note').onchange = e => { clearTimeout(n); change(t.id, x => x.note = e.target.value.slice(0, 8000)); };
+  sim = mountSim($('#sim'), t.sim, { guess: 1 }); caption = () => sim?.caption() || ''; if (QUIZ[t.id]) quiz($('#quiz'), t); if ($('#lab')) topicLab($('#lab'), t); let n; $('#note').oninput = e => { const v = e.target.value; clearTimeout(n); n = setTimeout(() => change(t.id, x => x.note = v.slice(0, 8000)), 500); }; $('#note').onchange = e => { clearTimeout(n); change(t.id, x => x.note = e.target.value.slice(0, 8000)); };
+}
+
+/* ---------- the traffic lab: loaded when the learner comes near it ---------- */
+const labs = load('am.lab', {}), needLab = () => jsFile('js/labkit.js').then(() => jsFile('js/labs.js')).then(() => jsFile('js/labview.js')), keepLab = (k, d) => { d ? labs[k] = d : delete labs[k]; store('am.lab', labs); }; let lab = null;
+async function openLab(b, make) { try { await needLab(); } catch { if (b.isConnected) b.innerHTML = '<p>The canvas could not load. Check your connection and open this page again.</p>'; return; } if (!b.isConnected) return; lab?.stop(); lab = Lab.mount(b, { toast, ...make() }); }
+const labOf = t => { const [n, w, tries] = LABS[t.id]; return { def: LABKIT.parse(n, w), tries, saved: labs[t.id], onSave: d => keepLab(t.id, d) }; };
+function topicLab(b, t) { const io = new IntersectionObserver(l => { if (!l.some(x => x.isIntersecting)) return; io.disconnect(); openLab(b, () => labOf(t)); }, { rootMargin: '500px' }); io.observe(b); }
+/* the same canvas in Practice: challenges with a goal, and every ready-made design */
+async function labPractice(b) {
+  b.innerHTML = '<p class="mut" style="margin-top:22px">Loading…</p>'; try { await needLab(); } catch { b.innerHTML = '<p style="margin-top:22px">The canvas could not load. Check your connection and open this page again.</p>'; return; } if (!b.isConnected) return;
+  const u = me(), won = labs.won || {}, C = CHALLENGES, tops = myTopics().filter(t => LABS[t.id]); if (!C.some(c => 'c-' + c.id === u.lab) && !LABS[u.lab]) u.lab = 'c-' + (C.find(c => !won[c.id]) || C[0]).id; const c = C.find(c => 'c-' + c.id === u.lab), t = T[u.lab], k = C.indexOf(c), nx = C[k + 1];
+  b.innerHTML = `<div class="filters"><div class="row"><label>Design<select id="lsel"><optgroup label="Challenges with a goal">${opts(C.map(c => ['c-' + c.id, `${esc(c.t)}, ${DIFF[c.lv].toLowerCase()}${won[c.id] ? ' (solved)' : ''}`]), u.lab)}</optgroup>${myCats().map(g => { const l = tops.filter(t => t.cat === g.id); return l.length ? `<optgroup label="${g.name}">${opts(l.map(t => [t.id, esc(t.t)]), u.lab)}</optgroup>` : ''; }).join('')}</select></label></div></div>${c ? `<h2>${esc(c.t)}</h2><p style="max-width:70ch;margin:8px 0 16px">${esc(c.d)}</p>` : `<h2>${esc(t.t)}</h2><p style="max-width:70ch;margin:8px 0 16px">${esc(t.s)} <a href="#${t.id}">Read the topic</a></p>`}<div id="lab"></div>`;
+  $('#lsel').onchange = e => { u.lab = e.target.value; saveUi(); labPractice(b).then(() => $('#lsel')?.focus({ preventScroll: true })); };
+  openLab($('#lab'), () => c ? { def: LABKIT.parse(c.n, c.w), goal: c.g, hints: c.h, saved: labs[u.lab], onSave: d => keepLab('c-' + c.id, d), onWin: x => { if (!labs.won?.[c.id]) { keepLab('won', { ...labs.won, [c.id]: 1 }); rec(1).s = 1; keepDay(); } if (nx) x.insertAdjacentHTML('beforeend', `<div class="bar"><button class="pri" data-lab="c-${nx.id}">Next: ${esc(nx.t)}</button></div>`); } } : labOf(t));
 }
 
 /* three quick questions. A missed one becomes a flashcard that is due at once */
@@ -315,7 +330,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && cu
 /* ---------- backup: everything you did, as one file ---------- */
 const obj = v => v && typeof v === 'object' && !Array.isArray(v) ? v : {}, num = v => Number.isFinite(+v) ? +v : 0, pickObj = (o, ok, f) => Object.fromEntries(Object.entries(obj(o)).filter(([k]) => ok(k)).map(([k, v]) => [k, f(v)]));
 function exportAll() {
-  flush(); const u = URL.createObjectURL(new Blob([JSON.stringify({ app: 'algo-metro', v: 1, at: new Date().toISOString(), topics: S, code: codes, daily, mine: mineTxt, ui: { lang: ui.lang, run: ui.run, start: ui.start } })], { type: 'application/json' })), a = document.createElement('a');
+  flush(); const u = URL.createObjectURL(new Blob([JSON.stringify({ app: 'algo-metro', v: 1, at: new Date().toISOString(), topics: S, code: codes, daily, mine: mineTxt, lab: labs, ui: { lang: ui.lang, run: ui.run, start: ui.start } })], { type: 'application/json' })), a = document.createElement('a');
   a.href = u; a.download = `algo-metro-${iso(new Date)}.json`; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 5000);
 }
 /* a file can only add progress. The newer side wins where both have something, and only known topics and problems are taken */
@@ -329,6 +344,7 @@ function importAll(txt) {
   for (const [k, v] of Object.entries(obj(f.code))) if (typeof v === 'string' && known(k.replace(/^js:/, '')) && !codes[k]) codes[k] = v.slice(0, 20000);
   for (const [k, v] of Object.entries(obj(f.daily))) if (isDayKey(k) && !daily[k]) daily[k] = typeof obj(v).t === 'string' && Object.hasOwn(T, v.t) ? { t: v.t } : {};
   for (const [k, v] of Object.entries(obj(f.mine))) if (isDayKey(k) && typeof v === 'string' && !mineTxt[k]) mineTxt[k] = v.slice(0, 8000);
+  for (const [k, v] of Object.entries(obj(f.lab))) { if (k === 'won') labs.won = { ...pickObj(v, x => /^[a-z]{1,12}$/.test(x), () => 1), ...labs.won }; else if ((Object.hasOwn(T, k) || /^c-[a-z]{1,12}$/.test(k)) && !labs[k] && Array.isArray(obj(v).n) && Array.isArray(v.e) && JSON.stringify(v).length < 60000) labs[k] = { n: v.n, e: v.e }; } store('am.lab', labs);
   if (ui.start == null && (f.ui?.start === 0 || f.ui?.start === 1)) ui.start = f.ui.start; store('am.topics', S); store('am.code', codes); store('am.mine', mineTxt); keepDay(); saveUi(); return n;
 }
 
@@ -350,11 +366,11 @@ const DRILL = [
   { tab: 'Coding problems', many: 'problems', did: 'solved', show: [['', 'Everything'], ['core', 'NeetCode 150 list'], ['todo', 'Not solved yet'], ['done', 'Solved'], ['again', 'Solve again']], all: Object.keys(PROBLEMS).map(s => ({ n: PROBLEMS[s][0].toLowerCase(), again: () => isAgain(s), d: PROBLEMS[s][1], cat: T[HOME[s]].cat, core: PROBLEMS[s][3], done: () => solved(s), row: () => probRow(s) })) },
   { tab: 'Design exercises', many: 'exercises', did: 'done', show: [['', 'Everything'], ['core', 'Asked very often'], ['todo', 'Not done yet'], ['done', 'Done']], all: ORDER.flatMap(t => (t.e || []).map((e, i) => ({ n: e[0].toLowerCase() + ' ' + t.t.toLowerCase(), d: t.l - 1, cat: t.cat, core: t.h === 3, done: () => exDone(t, i), row: () => exRow(t, i, 1) }))) }];
 function practice() {
-  const D = DRILL[ui.track], PT = [['cards', 'Flashcards'], ['problems', D.tab], ['match', ui.track ? 'Which part fits?' : 'Which pattern fits?'], ...(ui.track ? [['build', 'Build a design']] : [])], u = me(); if (!PT.some(x => x[0] === u.ptab)) u.ptab = 'cards'; ro?.disconnect(); ro = null;
+  const D = DRILL[ui.track], PT = [['cards', 'Flashcards'], ['problems', D.tab], ['match', ui.track ? 'Which part fits?' : 'Which pattern fits?'], ...(ui.track ? [['build', 'Build a design'], ['lab', 'Traffic lab']] : [])], u = me(); if (!PT.some(x => x[0] === u.ptab)) u.ptab = 'cards'; ro?.disconnect(); ro = null; lab?.stop(); lab = null;
   main.innerHTML = `<h1 tabindex="-1">${TRACK[ui.track]} practice</h1><div class="bar" style="margin-top:18px"><div class="seg" role="group" aria-label="Kind of practice">${PT.map(([k, n]) => `<button data-ptab="${k}" aria-pressed="${u.ptab === k}">${n}</button>`).join('')}</div></div><div id="pbody"></div>`;
   const b = $('#pbody');
   if (u.ptab === 'cards') { fill(); b.innerHTML = `<div class="filters"><div class="row"><label>Questions from<select id="pool">${opts([['due', 'All topics'], ['saved', 'Saved topics'], ['done', 'Finished topics'], ['hot', 'Asked very often'], ...myCats().map(c => [c.id, c.name])], u.pool)}</select></label></div></div><div id="card"></div>`; $('#pool').onchange = e => { u.pool = e.target.value; saveUi(); fill(); card(); }; card(); return; }
-  if (u.ptab === 'match') return match(b); if (u.ptab === 'build') return buildIt(b);
+  if (u.ptab === 'match') return match(b); if (u.ptab === 'build') return buildIt(b); if (u.ptab === 'lab') return labPractice(b);
   let show = 60; const all = D.all, f = u.pf, k = ui.track;
   b.innerHTML = `<div class="filters"><input id="p-q" type="search" placeholder="Search ${D.many}" aria-label="Search ${D.many}" value="${esc(pfind[k])}"><div class="row"><label>Level<select id="p-d">${opts([['', 'Any level'], [0, 'Easy'], [1, 'Medium'], [2, 'Hard']], f.d)}</select></label><label>Category<select id="p-c">${opts([['', 'All categories'], ...myCats().map(c => [c.id, c.name])], f.c)}</select></label><label>Show<select id="p-s">${opts(D.show, f.s)}</select></label></div></div><p id="pc"></p><ul class="prob" id="pl"></ul><button class="more" id="pm">Show more</button>`;
   const draw = () => { const ws = pfind[k].toLowerCase().split(/\s+/).filter(Boolean), r = all.filter(x => ws.every(y => x.n.includes(y)) && (f.d === '' || x.d === +f.d) && (!f.c || x.cat === f.c) && (f.s === 'core' ? x.core : f.s === 'todo' ? !x.done() : f.s === 'done' ? x.done() : f.s === 'again' ? x.again() : true)).sort((a, b) => a.d - b.d); $('#pc').textContent = `${r.length} ${r.length === 1 ? D.many.slice(0, -1) : D.many} here. ${all.filter(x => x.done()).length} of ${all.length} ${D.did} in total.`; $('#pl').innerHTML = r.slice(0, show).map(x => x.row()).join(''); $('#pm').hidden = r.length <= show; };
@@ -431,7 +447,7 @@ function part(k) { if (ui.track !== k) { ui.track = k; saveUi(); } document.docu
 function route(keep) {
   let h = location.hash.slice(1); if (h === 'main') { main.focus(); return; } const [pre, rest] = h.split('/'), pk = SLUG.indexOf(pre); if (pk >= 0) h = rest || 'home'; const ps = !T[h] && /^p-/.test(h) && PROBLEMS[h.slice(2)] ? h.slice(2) : '', t = T[h], v = ps ? 'p' : t ? h : DAYRE.test(h) ? 'today' : VIEWS[h] ? h : 'home'; part(t || ps ? CAT[(t || T[OWNER[ps]]).cat].track : pk >= 0 ? pk : ui.track); dayText = '';
   const sec = t ? 'topics' : ps ? 'practice' : v; if (!t && !ps) { const u = at(v === 'today' ? h : v); if (location.hash !== u) try { history.replaceState(null, '', u); } catch { } }
-  Popup.close(); const wasP = prob; prob = ps; if (v === 'today') { day = dayOf(h); dated = h !== 'today'; } ro?.disconnect(); ro = null; sim?.stop(); sim = null; caption = () => ''; cur = v; const was = ctx; ctx = t || (ps ? from?.p?.includes(ps) ? from : T[HOME[ps]] : v === 'today' ? topicOn(day) : null); if (t || v === 'today') from = ctx; else if (!ps) from = null;
+  Popup.close(); const wasP = prob; prob = ps; if (v === 'today') { day = dayOf(h); dated = h !== 'today'; } ro?.disconnect(); ro = null; lab?.stop(); lab = null; sim?.stop(); sim = null; caption = () => ''; cur = v; const was = ctx; ctx = t || (ps ? from?.p?.includes(ps) ? from : T[HOME[ps]] : v === 'today' ? topicOn(day) : null); if (t || v === 'today') from = ctx; else if (!ps) from = null;
   t ? topic(t) : ps ? problem(ps) : VIEWS[v](); const mark = (a, on) => on ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
   $$('.top nav a').forEach(a => { a.href = at(a.dataset.v); mark(a, a.dataset.v === sec); }); $$('.parts a').forEach((a, k) => { a.href = at(sec, k); mark(a, k === ui.track); }); $('.brand').href = at();
   document.title = `${t ? t.t : ps ? PROBLEMS[ps][0] : NAMES[v]} · ${TRACK[ui.track]} · Algo Metro`;
@@ -451,6 +467,7 @@ main.addEventListener('click', e => {
   else if (d.start) { ui.start = +d.start; saveUi(); if (!dayDone(iso(new Date))) { const r = rec(); delete r.t; delete r.p; keepDay(); } home(); scrollTo(0, 0); $('h1', main).focus({ preventScroll: true }); }
   else if (d.jump != null) jump($('#jump').hidden);
   else if (d.build) { me().bd = d.build; me().ptab = 'build'; saveUi(); if (cur === 'practice') { practice(); scrollTo(0, 0); } else location.hash = at('practice'); }
+  else if (d.lab) { me().lab = d.lab; saveUi(); labPractice($('#pbody')).then(() => { scrollTo(0, 0); $('#lsel')?.focus({ preventScroll: true }); }); }
   else if (d.again != null) { Object.assign(me(), { ptab: 'problems', pf: { d: '', c: '', s: 'again' } }); pfind[0] = ''; saveUi(); location.hash = at('practice'); }
   else if (d.ptab) { me().ptab = d.ptab; saveUi(); practice(); $(`[data-ptab="${d.ptab}"]`).focus(); }
   else if (d.itab) { me().itab = d.itab; saveUi(); interview(); $(`[data-itab="${d.itab}"]`).focus(); }

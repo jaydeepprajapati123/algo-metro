@@ -9,6 +9,7 @@ A study app for data structures, algorithms and system design, drawn as a metro 
 - First steps for people who have never written code
 - A daily plan, a short quiz per topic, flashcards and solved problems that come back
 - Practice for choosing the right pattern and for building a system design
+- A traffic canvas for 100 system design topics: change the design, set the requests per second and see what breaks, plus 10 challenges
 - Hints, a step-by-step view of your own code, and a check with large inputs
 - An interview guide
 
