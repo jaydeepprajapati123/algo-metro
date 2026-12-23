@@ -167,8 +167,7 @@ const watchTopic = (t, v) => Popup.open({ key: t.id, title: t.t, walk: 'Lesson',
 const qa = (t, i) => `<details data-qa="${t.id}:${i}"><summary>${esc(t.q[i][0])}</summary><div><p>${esc(t.q[i][1])}</p></div></details>`;
 function topic(t) {
   const c = CAT[t.cat], all = myTopics(), k = all.indexOf(t), pv = all[k - 1], nx = all[k + 1], sys = c.track === 1, s = st(t.id);
-  const first = t.cat === 'start'; const secs = [sys && t.cat !== 'lld' && ['lab', 'Try it with traffic', '<p class="mut">A ready-made design for this topic. Move the boxes, connect them, add new ones, and choose how many requests per second arrive. A box that gets too many becomes slow, then loses requests, and then crashes.</p><div id="lab"><p class="mut">Loading…</p></div>'],
-    ['idea', 'Key ideas', `<ul class="b">${t.c.map(x => `<li>${esc(x)}</li>`).join('')}</ul>`],
+  const first = t.cat === 'start'; const secs = [['idea', 'Key ideas', `<ul class="b">${t.c.map(x => `<li>${esc(x)}</li>`).join('')}</ul>`],
     t.plan && ['plan', 'How to answer it in the interview', `<ol class="steps">${t.plan.map(([a, b]) => `<li><div><h3>${esc(a)}</h3><p>${esc(b)}</p></div></li>`).join('')}</ol>`],
     t.th && ['rules', 'Rules and theorems', `<dl class="rules">${t.th.map(([a, b]) => `<div><dt>${esc(a)}</dt><dd>${esc(b)}</dd></div>`).join('')}</dl>`],
     ['cost', first ? 'Words to know' : sys ? 'Choices and numbers' : 'What it costs', `<table><tbody>${t.x.map(r => `<tr>${r.map(x => `<td>${esc(x)}</td>`).join('')}</tr>`).join('')}</tbody></table>`],
@@ -182,20 +181,32 @@ function topic(t) {
     ['more', 'Watch and read', `<div class="two"><ul class="links"><li><button class="watch" data-lesson>${PLAY}Watch the lesson</button><span>Plays here, with the simulation</span></li>${t.v.map(([id, n, ch], k) => canEmbed() ? `<li><button class="lk" data-yt="${k}">${esc(n)}</button><span>Video by ${esc(ch)}</span></li>` : `<li>${ext('https://www.youtube.com/watch?v=' + id, n)}<span>Video by ${esc(ch)}, opens YouTube</span></li>`).join('')}</ul><ul class="links">${t.d.map(([n, u]) => `<li>${ext(u, n)}<span>${esc(new URL(u).hostname.replace(/^www\./, ''))}</span></li>`).join('')}</ul></div>`],
     ['note', 'My note', `<textarea id="note" rows="4" aria-label="My note on ${esc(t.t)}" placeholder="Write the idea in your own words. It is the best way to keep it.">${esc(s.note)}</textarea>`]].filter(Boolean);
   main.innerHTML = `<div class="${c.cls}"><nav class="strip" aria-label="${c.name} line">${c.topics.map(x => `<a href="#${x.id}" title="${esc(x.t)}" aria-label="${esc(x.t)}" class="${st(x.id).done ? 'on' : ''}"${x === t ? ' aria-current="page"' : ''}><i></i></a>`).join('')}</nav>
-  <div class="thead"><span class="mut">${c.name} line, stop ${c.topics.indexOf(t) + 1} of ${c.topics.length}</span><h1 tabindex="-1">${esc(t.t)}</h1><p class="lead">${esc(t.s)}</p><div class="meta"><b>${LEVEL[t.l]}</b>${hot(t.h)}</div><div class="bar"><button class="save" data-save="${t.id}" aria-pressed="${!!s.saved}">${HEART}<span>${s.saved ? 'Saved' : 'Save for later'}</span></button><button data-done="${t.id}" aria-pressed="${!!s.done}">${s.done ? 'Done' : 'Mark as done'}</button><button data-lesson>${PLAY}Watch the lesson</button>${t.cat === 'cases' ? `<button data-build="${t.id}">Build it yourself</button>` : ''}<button data-asktopic>Ask about this</button></div></div>
+  <div class="thead"><span class="mut">${c.name} line, stop ${c.topics.indexOf(t) + 1} of ${c.topics.length}</span><h1 tabindex="-1">${esc(t.t)}</h1><p class="lead">${esc(t.s)}</p><div class="meta"><b>${LEVEL[t.l]}</b>${hot(t.h)}</div><div class="bar"><button class="save" data-save="${t.id}" aria-pressed="${!!s.saved}">${HEART}<span>${s.saved ? 'Saved' : 'Save for later'}</span></button><button data-done="${t.id}" aria-pressed="${!!s.done}">${s.done ? 'Done' : 'Mark as done'}</button><button data-lesson>${PLAY}Watch the lesson</button>${sys && t.cat !== 'lld' ? '<button data-traffic>Try it with traffic</button>' : ''}${t.cat === 'cases' ? `<button data-build="${t.id}">Build it yourself</button>` : ''}<button data-asktopic>Ask about this</button></div></div>
   <div class="tgrid"><div><p class="ana">${esc(t.a)}</p><section class="sec" id="s-sim"><h2>See it move</h2><div id="sim"></div></section>${secs.map(([i, h, b]) => `<section class="sec" id="s-${i}"><h2>${h}</h2>${b}</section>`).join('')}
   <nav class="pn" aria-label="Next and previous topic">${pv ? `<a class="btn" href="#${pv.id}">Back: ${esc(pv.t)}</a>` : '<span></span>'}${nx ? `<a class="btn" href="#${nx.id}">Next: ${esc(nx.t)}</a>` : ''}</nav></div>
   <nav class="toc" aria-label="On this page"><button data-sec="sim">See it move</button>${secs.map(([i, h]) => `<button data-sec="${i}">${h}</button>`).join('')}</nav></div></div>
   <div class="jump"><nav id="jump" aria-label="Jump to a section" hidden><button data-sec="sim">See it move</button>${secs.map(([i, h]) => `<button data-sec="${i}">${h}</button>`).join('')}</nav><button data-jump aria-expanded="false" aria-controls="jump">On this page</button></div>`;
   const sp = $('.strip'), cur = $('[aria-current]', sp); sp.scrollLeft = cur.offsetLeft - sp.offsetLeft - (sp.clientWidth - cur.offsetWidth) / 2;
-  sim = mountSim($('#sim'), t.sim, { guess: 1 }); caption = () => sim?.caption() || ''; if (QUIZ[t.id]) quiz($('#quiz'), t); if ($('#lab')) topicLab($('#lab'), t); let n; $('#note').oninput = e => { const v = e.target.value; clearTimeout(n); n = setTimeout(() => change(t.id, x => x.note = v.slice(0, 8000)), 500); }; $('#note').onchange = e => { clearTimeout(n); change(t.id, x => x.note = e.target.value.slice(0, 8000)); };
+  sim = mountSim($('#sim'), t.sim, { guess: 1 }); caption = () => sim?.caption() || ''; if (QUIZ[t.id]) quiz($('#quiz'), t); let n; $('#note').oninput = e => { const v = e.target.value; clearTimeout(n); n = setTimeout(() => change(t.id, x => x.note = v.slice(0, 8000)), 500); }; $('#note').onchange = e => { clearTimeout(n); change(t.id, x => x.note = e.target.value.slice(0, 8000)); };
 }
 
-/* ---------- the traffic lab: loaded when the learner comes near it ---------- */
+/* ---------- the traffic lab: loaded when the learner opens it ---------- */
 const labs = load('am.lab', {}), needLab = () => jsFile('js/labkit.js').then(() => jsFile('js/labs.js')).then(() => jsFile('js/labview.js')), keepLab = (k, d) => { d ? labs[k] = d : delete labs[k]; store('am.lab', labs); }; let lab = null;
-async function openLab(b, make) { try { await needLab(); } catch { if (b.isConnected) b.innerHTML = '<p>The canvas could not load. Check your connection and open this page again.</p>'; return; } if (!b.isConnected) return; lab?.stop(); lab = Lab.mount(b, { toast, ...make() }); }
+async function openLab(b, make) { try { await needLab(); } catch { if (b.isConnected) b.innerHTML = '<p>The canvas could not load. Check your connection and open it again.</p>'; return; } if (!b.isConnected || b.closest('dialog:not([open])')) return; lab?.stop(); lab = Lab.mount(b, { toast, ...make() }); }
 const labOf = t => { const [n, w, tries] = LABS[t.id]; return { def: LABKIT.parse(n, w), tries, saved: labs[t.id], onSave: d => keepLab(t.id, d) }; };
-function topicLab(b, t) { const io = new IntersectionObserver(l => { if (!l.some(x => x.isIntersecting)) return; io.disconnect(); openLab(b, () => labOf(t)); }, { rootMargin: '500px' }); io.observe(b); }
+/* on a topic page the canvas opens in a dialog over the page, only when the learner asks for it */
+let labDlg = null; const closeLab = () => { if (labDlg?.open) labDlg.close(); };
+async function topicLab(t, from) {
+  if (!labDlg) {
+    labDlg = document.createElement('dialog'); labDlg.id = 'labdlg'; labDlg.setAttribute('aria-labelledby', 'labt'); labDlg.innerHTML = '<div class="vh"><h2 id="labt"></h2><button data-x>Close</button></div><div id="labin"></div>'; document.body.append(labDlg); let out = false; const outside = e => { const r = labDlg.getBoundingClientRect(); return e.target === labDlg && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom); };
+    labDlg.onpointerdown = e => out = outside(e); labDlg.onclick = e => { if (e.target.closest('[data-x]') || out && outside(e)) closeLab(); };
+    /* Escape first ends a line or closes the settings, and then the dialog */
+    labDlg.onkeydown = e => { if (e.key === 'Escape' && lab?.escape()) e.preventDefault(); }; labDlg.oncancel = e => { if (e.target === labDlg && lab?.escape()) e.preventDefault(); };
+    labDlg.onclose = () => { lab?.stop(); lab = null; $('#labin', labDlg).replaceChildren(); document.documentElement.classList.remove('lb-lock'); document.body.append($('#toast')); if (labDlg.from?.isConnected) labDlg.from.focus({ preventScroll: true }); };
+  }
+  const b = $('#labin', labDlg); labDlg.from = from; $('#labt').textContent = t.t; b.innerHTML = '<p class="mut">Loading…</p>'; labDlg.append($('#toast')); /* a message must be above the dialog, not behind it */ document.documentElement.classList.add('lb-lock'); labDlg.showModal();
+  await openLab(b, () => ({ ...labOf(t), dialog: true })); if (labDlg.open && lab && document.activeElement?.matches('[data-x]')) $('[data-l=run]', b).focus({ preventScroll: true });
+}
 /* the same canvas in Practice: challenges with a goal, and every ready-made design */
 async function labPractice(b) {
   b.innerHTML = '<p class="mut" style="margin-top:22px">Loading…</p>'; try { await needLab(); } catch { b.innerHTML = '<p style="margin-top:22px">The canvas could not load. Check your connection and open this page again.</p>'; return; } if (!b.isConnected) return;
@@ -447,7 +458,7 @@ function part(k) { if (ui.track !== k) { ui.track = k; saveUi(); } document.docu
 function route(keep) {
   let h = location.hash.slice(1); if (h === 'main') { main.focus(); return; } const [pre, rest] = h.split('/'), pk = SLUG.indexOf(pre); if (pk >= 0) h = rest || 'home'; const ps = !T[h] && /^p-/.test(h) && PROBLEMS[h.slice(2)] ? h.slice(2) : '', t = T[h], v = ps ? 'p' : t ? h : DAYRE.test(h) ? 'today' : VIEWS[h] ? h : 'home'; part(t || ps ? CAT[(t || T[OWNER[ps]]).cat].track : pk >= 0 ? pk : ui.track); dayText = '';
   const sec = t ? 'topics' : ps ? 'practice' : v; if (!t && !ps) { const u = at(v === 'today' ? h : v); if (location.hash !== u) try { history.replaceState(null, '', u); } catch { } }
-  Popup.close(); const wasP = prob; prob = ps; if (v === 'today') { day = dayOf(h); dated = h !== 'today'; } ro?.disconnect(); ro = null; lab?.stop(); lab = null; sim?.stop(); sim = null; caption = () => ''; cur = v; const was = ctx; ctx = t || (ps ? from?.p?.includes(ps) ? from : T[HOME[ps]] : v === 'today' ? topicOn(day) : null); if (t || v === 'today') from = ctx; else if (!ps) from = null;
+  Popup.close(); closeLab(); const wasP = prob; prob = ps; if (v === 'today') { day = dayOf(h); dated = h !== 'today'; } ro?.disconnect(); ro = null; lab?.stop(); lab = null; sim?.stop(); sim = null; caption = () => ''; cur = v; const was = ctx; ctx = t || (ps ? from?.p?.includes(ps) ? from : T[HOME[ps]] : v === 'today' ? topicOn(day) : null); if (t || v === 'today') from = ctx; else if (!ps) from = null;
   t ? topic(t) : ps ? problem(ps) : VIEWS[v](); const mark = (a, on) => on ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
   $$('.top nav a').forEach(a => { a.href = at(a.dataset.v); mark(a, a.dataset.v === sec); }); $$('.parts a').forEach((a, k) => { a.href = at(sec, k); mark(a, k === ui.track); }); $('.brand').href = at();
   document.title = `${t ? t.t : ps ? PROBLEMS[ps][0] : NAMES[v]} · ${TRACK[ui.track]} · Algo Metro`;
@@ -473,7 +484,7 @@ main.addEventListener('click', e => {
   else if (d.itab) { me().itab = d.itab; saveUi(); interview(); $(`[data-itab="${d.itab}"]`).focus(); }
   else if (d.pool) { Object.assign(me(), { pool: d.pool, ptab: 'cards' }); saveUi(); location.hash = at('practice'); }
   else if (d.sec) { jump(false); $('#s-' + d.sec).scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); }
-  else if (d.watch) watchProb(d.watch); else if (d.lesson != null) watchTopic(ctx); else if (d.yt) watchTopic(ctx, ctx.v[+d.yt]);
+  else if (d.watch) watchProb(d.watch); else if (d.lesson != null) watchTopic(ctx); else if (d.traffic != null) topicLab(ctx, b); else if (d.yt) watchTopic(ctx, ctx.v[+d.yt]);
   else if (d.asktopic != null) openTutor(); else if (d.copy != null) copy(codeNow(ctx, prob).code, 'Code copied'); else if (d.lang) setLang(d.lang, b);
   else if (d.line != null) send((prob ? 'Explain the solution of this problem' : 'Explain the code on this page') + ' line by line, in simple words. Then trace it with one tiny input.', 'Explain the code line by line');
   else if (d.mock) { prob = ''; if (ctx) ctx = null; openTutor(); const q = QUICK()[+d.mock]; send(q[1], q[0]); }
